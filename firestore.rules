@@ -1,0 +1,358 @@
+rules_version = '2';
+
+// =============================================================
+//  Security Rules của Kèo Sân — hồ sơ đội, kèo, yêu cầu, chốt kèo, hoàn thành & đánh giá, Admin
+//  Dán toàn bộ file này vào Firebase Console → Firestore → Rules → Publish.
+//  Mặc định mọi thứ bị CHẶN; chỉ những gì ghi dưới đây mới được phép.
+// =============================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Kiểm tra dữ liệu hồ sơ đội có hợp lệ không
+    function hoSoHopLe(d) {
+      return d.ten is string && d.ten.size() >= 2 && d.ten.size() <= 50
+        && d.khuVuc is string && d.khuVuc.size() <= 40
+        && d.sanQuen is string && d.sanQuen.size() >= 1 && d.sanQuen.size() <= 80
+        && d.loaiSan is list && d.loaiSan.size() >= 1 && d.loaiSan.size() <= 3
+        && d.trinhDo in ['moi', 'trung-binh', 'kha', 'manh']
+        && d.doiTruong is string && d.doiTruong.size() >= 1 && d.doiTruong.size() <= 40
+        && d.ownerUid == request.auth.uid;
+    }
+
+    // Tài khoản admin = có document admins/{uid} (tạo bằng tay trong Console)
+    function laAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // admins/{uid}: mỗi người chỉ được hỏi "mình có phải admin không".
+    // Không ai ghi được từ web — muốn thêm admin phải vào Console.
+    match /admins/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // visits/{id}: lượt truy cập. Ai cũng được GHI THÊM 1 lượt đúng mẫu,
+    // nhưng chỉ admin được ĐỌC/ĐẾM. Không ai sửa hay xoá được.
+    match /visits/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['ngay', 'luc', 'daDangNhap'])
+        && request.resource.data.keys().hasAll(['ngay', 'luc', 'daDangNhap'])
+        && request.resource.data.ngay is string
+        && request.resource.data.ngay.size() == 10
+        && request.resource.data.luc == request.time
+        && request.resource.data.daDangNhap is bool;
+      allow read: if laAdmin();
+      allow update, delete: if false;
+    }
+
+    // Kiểm tra dữ liệu một kèo mới có hợp lệ không
+    function keoHopLe(k) {
+      return k.keys().hasOnly(['doiDang', 'doiTen', 'doiTrinhDo', 'doiTruong',
+            'ngay', 'gio', 'khuVuc', 'san', 'loaiSan', 'trinhDo',
+            'phi', 'soDoiCan', 'ghiChu', 'trangThai', 'doiNhan', 'soYeuCauCho', 'taoLuc',
+            'viDo', 'kinhDo', 'linkBanDo', 'sanId', 'diaChiSan'])
+        && viTriHopLe(k)
+        && (k.get('sanId', '') == ''
+          || (k.sanId is string && k.sanId.size() <= 40
+              && exists(/databases/$(database)/documents/sanBong/$(k.sanId))))
+        && k.get('diaChiSan', '') is string && k.get('diaChiSan', '').size() <= 150
+        && k.ngay is string && k.ngay.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && k.gio is string && k.gio.matches('^[0-9]{2}:[0-9]{2}$')
+        && k.khuVuc is string && k.khuVuc.size() >= 1 && k.khuVuc.size() <= 40
+        && k.san is string && k.san.size() >= 1 && k.san.size() <= 80
+        && k.loaiSan in ['5', '7', '11']
+        && k.trinhDo in ['moi', 'trung-binh', 'kha', 'manh']
+        && k.phi is int && k.phi >= 0 && k.phi <= 100000000
+        && k.soDoiCan is int && k.soDoiCan >= 1 && k.soDoiCan <= 3
+        && k.ghiChu is string && k.ghiChu.size() <= 300;
+    }
+
+    // Vị trí sân (không bắt buộc): toạ độ GPS hợp lệ, và link chỉ được là Google Maps
+    function viTriHopLe(d) {
+      return ((d.get('viDo', null) == null && d.get('kinhDo', null) == null)
+          || (d.viDo is number && d.kinhDo is number
+              && d.viDo >= -90 && d.viDo <= 90 && d.kinhDo >= -180 && d.kinhDo <= 180))
+        && (d.get('linkBanDo', '') == ''
+          || (d.linkBanDo is string && d.linkBanDo.size() <= 500
+              && d.linkBanDo.matches('https://(www[.]google[.]com/maps|maps[.]google[.]com|maps[.]app[.]goo[.]gl|goo[.]gl/maps)[^ ]*')));
+    }
+
+    // sanBong/{id}: danh bạ sân bóng. Ai cũng xem; chỉ admin thêm / sửa / xoá.
+    match /sanBong/{sanId} {
+      allow read: if true;
+      allow create, update: if laAdmin() && sanHopLe(request.resource.data);
+      allow delete: if laAdmin();
+    }
+
+    function sanHopLe(d) {
+      return d.keys().hasOnly(['ten', 'khuVuc', 'diaChi', 'soDienThoai', 'loaiSan', 'ghiChu',
+            'viDo', 'kinhDo', 'linkBanDo', 'capNhatBoi', 'capNhatLuc'])
+        && d.ten is string && d.ten.size() >= 2 && d.ten.size() <= 80
+        && d.khuVuc is string && d.khuVuc.size() >= 1 && d.khuVuc.size() <= 40
+        && d.diaChi is string && d.diaChi.size() <= 150
+        && d.soDienThoai is string && d.soDienThoai.size() >= 9 && d.soDienThoai.size() <= 15
+        && d.loaiSan is list && d.loaiSan.size() >= 1 && d.loaiSan.hasOnly(['5', '7', '11'])
+        && d.ghiChu is string && d.ghiChu.size() <= 200
+        && viTriHopLe(d)
+        && d.capNhatBoi == request.auth.uid
+        && d.capNhatLuc == request.time;
+    }
+
+    // matches/{id}: kèo
+    match /matches/{id} {
+      // Ai cũng xem được kèo (kể cả chưa đăng nhập). Kèo không chứa số điện thoại.
+      allow read: if true;
+
+      // Đăng kèo: phải đăng nhập, có hồ sơ đội, và tên/trình độ/đội trưởng
+      // ghi trong kèo phải KHỚP ĐÚNG hồ sơ đội (không giả mạo được đội khác).
+      allow create: if request.auth != null
+        && request.resource.data.doiDang == request.auth.uid
+        && exists(/databases/$(database)/documents/teams/$(request.auth.uid))
+        && request.resource.data.doiTen == get(/databases/$(database)/documents/teams/$(request.auth.uid)).data.ten
+        && request.resource.data.doiTrinhDo == get(/databases/$(database)/documents/teams/$(request.auth.uid)).data.trinhDo
+        && request.resource.data.doiTruong == get(/databases/$(database)/documents/teams/$(request.auth.uid)).data.doiTruong
+        && keoHopLe(request.resource.data)
+        && request.resource.data.trangThai == 'dang-tim'
+        && request.resource.data.doiNhan == null
+        && request.resource.data.soYeuCauCho == 0
+        && request.resource.data.taoLuc == request.time;
+
+      // Các kiểu sửa kèo được phép:
+      //  (a) Chủ kèo HUỶ kèo (kể cả kèo đã chốt): chỉ đổi trangThai thành 'da-huy'.
+      //  (b) Đội khác GỬI / RÚT yêu cầu: chỉ đổi bộ đếm soYeuCauCho (+1 / -1)
+      //      và trangThai giữa 'dang-tim' ⇄ 'cho-xac-nhan', đi kèm việc tạo / xoá
+      //      đúng document yêu cầu của chính đội đó.
+      //  (c) Chủ kèo TỪ CHỐI 1 đội: bộ đếm giảm 1, trạng thái tính lại.
+      //  (d) Chủ kèo CHẤP NHẬN 1 đội: kèo → 'da-chot', đội được chọn phải có
+      //      yêu cầu đang chờ và yêu cầu đó được đổi thành 'chap-nhan' cùng lúc.
+      //  (e) Một trong hai đội HOÀN THÀNH trận: kèo → 'da-da' và bật cờ của đội
+      //      mình, bắt buộc kèm 1 đánh giá trong cùng lần ghi.
+      allow update: if chuKeoHuy() || capNhatDemYeuCau(id)
+        || chuKeoTuChoi() || chuKeoChapNhan(id) || hoanThanhHopLe(id);
+
+      allow delete: if false;
+    }
+
+    function chuKeoHuy() {
+      return request.auth != null
+        && resource.data.doiDang == request.auth.uid
+        && resource.data.trangThai in ['dang-tim', 'cho-xac-nhan', 'da-chot']
+        && request.resource.data.trangThai == 'da-huy'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['trangThai', 'capNhatLuc'])
+        && request.resource.data.capNhatLuc == request.time;
+    }
+
+    function capNhatDemYeuCau(keoId) {
+      let yc = /databases/$(database)/documents/requests/$(keoId + '_' + request.auth.uid);
+      let cu = resource.data.get('soYeuCauCho', 0);
+      let moi = request.resource.data.soYeuCauCho;
+      return request.auth != null
+        && resource.data.doiDang != request.auth.uid
+        && resource.data.trangThai in ['dang-tim', 'cho-xac-nhan']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['soYeuCauCho', 'trangThai'])
+        && moi is int
+        && ((moi == cu + 1 && !exists(yc) && existsAfter(yc))
+            || (moi == cu - 1 && exists(yc) && !existsAfter(yc)))
+        && ((moi > 0 && request.resource.data.trangThai == 'cho-xac-nhan')
+            || (moi == 0 && request.resource.data.trangThai == 'dang-tim'));
+    }
+
+    function chuKeoTuChoi() {
+      let cu = resource.data.get('soYeuCauCho', 0);
+      let moi = request.resource.data.soYeuCauCho;
+      return request.auth != null
+        && resource.data.doiDang == request.auth.uid
+        && resource.data.trangThai in ['dang-tim', 'cho-xac-nhan']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['soYeuCauCho', 'trangThai'])
+        && moi is int && moi == cu - 1 && moi >= 0
+        && ((moi > 0 && request.resource.data.trangThai == 'cho-xac-nhan')
+            || (moi == 0 && request.resource.data.trangThai == 'dang-tim'));
+    }
+
+    function chuKeoChapNhan(keoId) {
+      let moi = request.resource.data;
+      let yc = /databases/$(database)/documents/requests/$(keoId + '_' + moi.doiNhan);
+      return request.auth != null
+        && resource.data.doiDang == request.auth.uid
+        && resource.data.trangThai in ['dang-tim', 'cho-xac-nhan']
+        && moi.diff(resource.data).affectedKeys()
+             .hasOnly(['trangThai', 'doiNhan', 'doiNhanTen', 'chotLuc', 'soYeuCauCho'])
+        && moi.trangThai == 'da-chot'
+        && moi.doiNhan is string
+        && moi.doiNhan != request.auth.uid
+        && moi.soYeuCauCho == 0
+        && moi.chotLuc == request.time
+        && get(yc).data.trangThai == 'cho'
+        && getAfter(yc).data.trangThai == 'chap-nhan'
+        && moi.doiNhanTen == get(yc).data.doiTen;
+    }
+
+    function hoanThanhHopLe(keoId) {
+      let k = resource.data;
+      let m = request.resource.data;
+      let dg = /databases/$(database)/documents/danhGia/$(keoId + '_' + request.auth.uid);
+      return request.auth != null
+        && k.trangThai in ['da-chot', 'da-da']
+        && m.trangThai == 'da-da'
+        // Chỉ từ ngày đá trở đi (tính từ 0h UTC = 7h sáng giờ Việt Nam ngày đá)
+        && request.time >= timestamp.date(int(k.ngay.split('-')[0]), int(k.ngay.split('-')[1]), int(k.ngay.split('-')[2]))
+        && existsAfter(dg)
+        && ((request.auth.uid == k.doiDang
+              && k.get('chuKeoXong', false) == false
+              && m.chuKeoXong == true
+              && m.diff(k).affectedKeys().hasOnly(['trangThai', 'chuKeoXong']))
+            || (request.auth.uid == k.doiNhan
+              && k.get('doiNhanXong', false) == false
+              && m.doiNhanXong == true
+              && m.diff(k).affectedKeys().hasOnly(['trangThai', 'doiNhanXong'])));
+    }
+
+    // danhGia/{idKèo}_{uidNgườiĐánhGiá}: mỗi đội đánh giá đội kia 1 lần / trận.
+    // Ai cũng xem được (để biết uy tín các đội). Không sửa, không xoá.
+    match /danhGia/{dgId} {
+      allow read: if true;
+      allow create: if danhGiaHopLe(dgId, request.resource.data);
+      allow update, delete: if false;
+    }
+
+    function danhGiaHopLe(dgId, d) {
+      let kSau = getAfter(/databases/$(database)/documents/matches/$(d.keoId)).data;
+      let doi = get(/databases/$(database)/documents/teams/$(request.auth.uid)).data;
+      return request.auth != null
+        && d.keys().hasOnly(['keoId', 'tuDoi', 'tuDoiTen', 'choDoi', 'choDoiTen',
+              'soSao', 'tags', 'nhanXet', 'taoLuc'])
+        && d.keoId is string
+        && dgId == d.keoId + '_' + request.auth.uid
+        && d.tuDoi == request.auth.uid
+        && d.tuDoiTen == doi.ten
+        && kSau.trangThai == 'da-da'
+        && ((request.auth.uid == kSau.doiDang && d.choDoi == kSau.doiNhan
+              && d.choDoiTen == kSau.doiNhanTen && kSau.chuKeoXong == true)
+            || (request.auth.uid == kSau.doiNhan && d.choDoi == kSau.doiDang
+              && d.choDoiTen == kSau.doiTen && kSau.doiNhanXong == true))
+        && d.soSao is int && d.soSao >= 1 && d.soSao <= 5
+        && d.tags is list && d.tags.size() <= 5
+        && d.tags.hasOnly(['fair-play', 'dung-gio', 'vui-ve', 'ky-thuat', 'dung-trinh-do',
+              'den-tre', 'tho-bao', 'hay-cai', 'sai-trinh-do'])
+        && d.nhanXet is string && d.nhanXet.size() <= 300
+        && d.taoLuc == request.time;
+    }
+
+    // ketNoi/{a}_{b}: "giấy phép" cho đội a đọc số điện thoại của đội b.
+    // Chỉ tạo được khi chủ kèo chốt kèo, và a, b đúng là hai đội của kèo đó.
+    // Không ai đọc trực tiếp được (rules tự kiểm tra bằng exists()).
+    match /ketNoi/{knId} {
+      allow read: if false;
+      allow create, update: if request.auth != null
+        && request.resource.data.keys().hasOnly(['keoId', 'a', 'b'])
+        && request.resource.data.keoId is string
+        && knId == request.resource.data.a + '_' + request.resource.data.b
+        && ketNoiHopLe(request.resource.data);
+      allow delete: if false;
+    }
+
+    function ketNoiHopLe(kn) {
+      let truoc = get(/databases/$(database)/documents/matches/$(kn.keoId)).data;
+      let sau = getAfter(/databases/$(database)/documents/matches/$(kn.keoId)).data;
+      return sau.doiDang == request.auth.uid
+        && truoc.trangThai in ['dang-tim', 'cho-xac-nhan']
+        && sau.trangThai == 'da-chot'
+        && ((kn.a == sau.doiDang && kn.b == sau.doiNhan)
+            || (kn.a == sau.doiNhan && kn.b == sau.doiDang));
+    }
+
+    // requests/{ycId}: yêu cầu nhận kèo, ycId = "<idKèo>_<uidĐộiGửi>"
+    match /requests/{ycId} {
+      // Đọc 1 yêu cầu: đội gửi (id kết thúc bằng uid của mình — kể cả khi
+      // yêu cầu chưa tồn tại, để app kiểm tra "mình đã gửi chưa"), hoặc chủ kèo.
+      allow get: if request.auth != null
+        && (ycId.matches('.+_' + request.auth.uid + '$')
+            || resource.data.chuKeo == request.auth.uid);
+      // Lấy danh sách: chỉ yêu cầu của chính mình, hoặc gửi tới kèo của mình
+      allow list: if request.auth != null
+        && (resource.data.doiGui == request.auth.uid
+            || resource.data.chuKeo == request.auth.uid);
+
+      // Gửi yêu cầu: đúng mẫu, đúng hồ sơ đội, kèo còn mở, không phải kèo
+      // của mình, và bộ đếm của kèo phải tăng đúng 1 trong cùng lần ghi.
+      allow create: if guiYeuCauHopLe(ycId, request.resource.data);
+
+      // Rút yêu cầu: chỉ đội gửi, và bộ đếm của kèo phải giảm đúng 1.
+      allow delete: if request.auth != null
+        && resource.data.doiGui == request.auth.uid
+        && resource.data.trangThai == 'cho'
+        && getAfter(/databases/$(database)/documents/matches/$(resource.data.keoId)).data.soYeuCauCho
+           == get(/databases/$(database)/documents/matches/$(resource.data.keoId)).data.get('soYeuCauCho', 0) - 1;
+
+      // Chủ kèo trả lời: 'cho' → 'chap-nhan' hoặc 'tu-choi', và kèo phải
+      // thay đổi tương ứng trong cùng lần ghi.
+      allow update: if traLoiHopLe();
+    }
+
+    function traLoiHopLe() {
+      let keoTruoc = get(/databases/$(database)/documents/matches/$(resource.data.keoId)).data;
+      let keoSau = getAfter(/databases/$(database)/documents/matches/$(resource.data.keoId)).data;
+      let moi = request.resource.data.trangThai;
+      return request.auth != null
+        && resource.data.chuKeo == request.auth.uid
+        && resource.data.trangThai == 'cho'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['trangThai', 'traLoiLuc'])
+        && request.resource.data.traLoiLuc == request.time
+        && ((moi == 'chap-nhan'
+              && keoSau.trangThai == 'da-chot'
+              && keoSau.doiNhan == resource.data.doiGui)
+            || (moi == 'tu-choi'
+              && (keoSau.trangThai == 'da-chot'
+                  || keoSau.get('soYeuCauCho', 0) == keoTruoc.get('soYeuCauCho', 0) - 1)));
+    }
+
+    function guiYeuCauHopLe(ycId, y) {
+      let keo = get(/databases/$(database)/documents/matches/$(y.keoId)).data;
+      let keoSau = getAfter(/databases/$(database)/documents/matches/$(y.keoId)).data;
+      let doi = get(/databases/$(database)/documents/teams/$(request.auth.uid)).data;
+      return request.auth != null
+        && y.keys().hasOnly(['keoId', 'chuKeo', 'doiGui', 'doiTen', 'doiTrinhDo',
+              'doiTruong', 'loiNhan', 'trangThai', 'taoLuc'])
+        && y.keoId is string
+        && ycId == y.keoId + '_' + request.auth.uid
+        && y.doiGui == request.auth.uid
+        && exists(/databases/$(database)/documents/teams/$(request.auth.uid))
+        && y.doiTen == doi.ten
+        && y.doiTrinhDo == doi.trinhDo
+        && y.doiTruong == doi.doiTruong
+        && keo.doiDang != request.auth.uid
+        && y.chuKeo == keo.doiDang
+        && keo.trangThai in ['dang-tim', 'cho-xac-nhan']
+        && y.loiNhan is string && y.loiNhan.size() <= 200
+        && y.trangThai == 'cho'
+        && y.taoLuc == request.time
+        && keoSau.soYeuCauCho == keo.get('soYeuCauCho', 0) + 1;
+    }
+
+
+    // teams/{uid}: hồ sơ công khai của đội
+    match /teams/{uid} {
+      // Ai đã đăng nhập cũng xem được hồ sơ đội (để biết đối thủ là ai)
+      allow read: if request.auth != null;
+      // Chỉ chủ tài khoản được tạo/sửa đội của chính mình
+      allow create, update: if request.auth != null
+        && request.auth.uid == uid
+        && hoSoHopLe(request.resource.data);
+      allow delete: if false;
+
+      // teams/{uid}/private/lienHe: số điện thoại — chỉ chủ đội ghi.
+      match /private/{docId} {
+        // Chủ đội đọc được; đội đã chốt kèo với đội này cũng đọc được
+        // (khi có document ketNoi/{người đọc}_{đội này}).
+        allow read: if request.auth != null
+          && (request.auth.uid == uid
+              || exists(/databases/$(database)/documents/ketNoi/$(request.auth.uid + '_' + uid)));
+        allow create, update: if request.auth != null && request.auth.uid == uid
+          && docId == 'lienHe'
+          && request.resource.data.soDienThoai is string
+          && request.resource.data.soDienThoai.size() >= 9
+          && request.resource.data.soDienThoai.size() <= 15;
+      }
+    }
+  }
+}

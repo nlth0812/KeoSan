@@ -1,0 +1,402 @@
+// =============================================================
+//  firebase.js — MỌI việc nói chuyện với Firebase nằm ở file này.
+//  app.js chỉ gọi các hàm bên dưới, không gọi Firebase trực tiếp.
+//  Nhờ vậy sau này đổi backend chỉ cần sửa file này.
+// =============================================================
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getAuth, onAuthStateChanged,
+  createUserWithEmailAndPassword, signInWithEmailAndPassword,
+  GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut,
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {
+  getFirestore, doc, getDoc, setDoc, serverTimestamp,
+  collection, addDoc, query, where, getCountFromServer, Timestamp,
+  getDocs, orderBy, limit, updateDoc, runTransaction, deleteDoc,
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { firebaseConfig } from "./firebase-config.js";
+
+const fbApp = initializeApp(firebaseConfig);
+const auth = getAuth(fbApp);
+const db = getFirestore(fbApp);
+
+// ---------- Đăng nhập ----------
+
+// Gọi hàm "khiThayDoi(user)" mỗi khi người dùng đăng nhập / đăng xuất.
+// user = null nghĩa là chưa đăng nhập.
+export function theoDoiDangNhap(khiThayDoi) {
+  return onAuthStateChanged(auth, (u) =>
+    khiThayDoi(u ? { uid: u.uid, email: u.email, ten: u.displayName } : null));
+}
+
+export function dangKyEmail(email, matKhau) {
+  return createUserWithEmailAndPassword(auth, email, matKhau);
+}
+export function dangNhapEmail(email, matKhau) {
+  return signInWithEmailAndPassword(auth, email, matKhau);
+}
+export function dangNhapGoogle() {
+  return signInWithPopup(auth, new GoogleAuthProvider());
+}
+export function guiEmailDatLaiMatKhau(email) {
+  return sendPasswordResetEmail(auth, email);
+}
+export function dangXuat() {
+  return signOut(auth);
+}
+
+// ---------- Hồ sơ đội ----------
+// Cấu trúc trên Firestore:
+//   teams/{uid}                  → thông tin công khai của đội (ai đăng nhập cũng xem được)
+//   teams/{uid}/private/lienHe   → số điện thoại (chỉ chủ đội đọc được; bước 5 mở cho đội đã chốt kèo)
+// Mỗi tài khoản có đúng 1 đội, nên dùng luôn uid làm id của đội.
+
+export async function layDoi(uid) {
+  const snap = await getDoc(doc(db, "teams", uid));
+  if (!snap.exists()) return null;
+  return { id: snap.id, ...snap.data() };
+}
+
+export async function layLienHeDoi(uid) {
+  const snap = await getDoc(doc(db, "teams", uid, "private", "lienHe"));
+  return snap.exists() ? snap.data().soDienThoai : "";
+}
+
+// laMoi = true khi tạo lần đầu (để ghi thời điểm tạo)
+export async function luuDoi(uid, thongTin, soDienThoai, laMoi) {
+  const duLieu = {
+    ten: thongTin.ten,
+    khuVuc: thongTin.khuVuc,
+    sanQuen: thongTin.sanQuen,
+    loaiSan: thongTin.loaiSan,
+    trinhDo: thongTin.trinhDo,
+    doiTruong: thongTin.doiTruong,
+    ownerUid: uid,
+    capNhatLuc: serverTimestamp(),
+  };
+  if (laMoi) duLieu.taoLuc = serverTimestamp();
+  await setDoc(doc(db, "teams", uid), duLieu, { merge: true });
+  await setDoc(doc(db, "teams", uid, "private", "lienHe"), { soDienThoai });
+}
+
+// ---------- Lượt truy cập ----------
+// Mỗi lần có người mở web (tối đa 1 lần / phiên trình duyệt / ngày)
+// ta ghi 1 document nhỏ vào collection "visits". Không lưu email hay thông tin cá nhân.
+export function ghiLuotTruyCap(ngay, daDangNhap) {
+  return addDoc(collection(db, "visits"), {
+    ngay,                 // "YYYY-MM-DD" theo giờ của người xem
+    luc: serverTimestamp(),
+    daDangNhap: !!daDangNhap,
+  });
+}
+
+// ---------- Admin ----------
+// Một tài khoản là admin khi có document admins/{uid}.
+// Document này chỉ tạo được bằng tay trong Firebase Console (rules chặn ghi từ web).
+export async function laAdmin(uid) {
+  try {
+    return (await getDoc(doc(db, "admins", uid))).exists();
+  } catch (e) {
+    return false;
+  }
+}
+
+// Đếm số document khớp điều kiện mà không phải tải hết về (rẻ và nhanh)
+async function dem(q) {
+  return (await getCountFromServer(q)).data().count;
+}
+
+// Lấy toàn bộ số liệu cho trang Admin.
+// cacNgay: mảng 7 chuỗi "YYYY-MM-DD" (cũ → mới, phần tử cuối là hôm nay)
+// dauNgay: đối tượng Date lúc 00:00 hôm nay (giờ của máy admin)
+export async function layThongKe(cacNgay, dauNgay) {
+  const homNay = cacNgay[cacNgay.length - 1];
+  const visits = collection(db, "visits");
+  const teams = collection(db, "teams");
+  const matches = collection(db, "matches");
+  const tuDauNgay = Timestamp.fromDate(dauNgay);
+
+  const [theoNgay, tongTruyCap, tongDoi, doiMoi, matchHomNay, dangTim, choXacNhan] = await Promise.all([
+    Promise.all(cacNgay.map((n) => dem(query(visits, where("ngay", "==", n))))),
+    dem(visits),
+    dem(teams),
+    dem(query(teams, where("taoLuc", ">=", tuDauNgay))),
+    // "chotLuc" = lúc kèo được chốt. Sẽ được ghi ở bước 3–5 khi chủ kèo bấm Chấp nhận.
+    dem(query(matches, where("chotLuc", ">=", tuDauNgay))),
+    // Chỉ đếm kèo chưa qua ngày. Hai truy vấn này cần "composite index":
+    // lần đầu chạy, Firebase báo lỗi kèm đường link tạo index (trang Admin sẽ hiện link đó).
+    dem(query(matches, where("trangThai", "==", "dang-tim"), where("ngay", ">=", homNay))),
+    dem(query(matches, where("trangThai", "==", "cho-xac-nhan"), where("ngay", ">=", homNay))),
+  ]);
+
+  return {
+    truyCapTheoNgay: cacNgay.map((ngay, i) => ({ ngay, so: theoNgay[i] })),
+    truyCapHomNay: theoNgay[theoNgay.length - 1],
+    tongTruyCap, tongDoi, doiMoi, matchHomNay, dangTim, choXacNhan,
+  };
+}
+
+// ---------- Kèo (collection "matches") ----------
+// Mỗi kèo lưu kèm tên/trình độ của đội đăng (doiTen, doiTrinhDo, doiTruong)
+// để xem danh sách không phải đọc thêm hồ sơ đội. Rules kiểm tra các giá trị này
+// phải khớp đúng hồ sơ đội, nên không ai giả mạo tên đội khác được.
+// KHÔNG lưu số điện thoại trong kèo: ai cũng xem được danh sách kèo.
+
+function docThanhKeo(snap) {
+  return { id: snap.id, ...snap.data() };
+}
+
+export async function dangKeo(uid, doi, du) {
+  const ref = await addDoc(collection(db, "matches"), {
+    doiDang: uid,
+    doiTen: doi.ten,
+    doiTrinhDo: doi.trinhDo,
+    doiTruong: doi.doiTruong,
+    ngay: du.ngay, gio: du.gio,
+    khuVuc: du.khuVuc, san: du.san,
+    loaiSan: du.loaiSan, trinhDo: du.trinhDo,
+    phi: du.phi, soDoiCan: du.soDoiCan,
+    ghiChu: du.ghiChu,
+    // Vị trí sân (không bắt buộc): toạ độ GPS và/hoặc link Google Maps
+    viDo: du.viDo ?? null,
+    kinhDo: du.kinhDo ?? null,
+    linkBanDo: du.linkBanDo || "",
+    // Sân chọn từ danh bạ (rỗng nếu tự nhập)
+    sanId: du.sanId || "",
+    diaChiSan: du.diaChiSan || "",
+    trangThai: "dang-tim",
+    doiNhan: null,
+    soYeuCauCho: 0, // số đội đang chờ trả lời (bước 4)
+    taoLuc: serverTimestamp(),
+  });
+  return ref.id;
+}
+
+// Kèo từ hôm nay trở đi (tối đa 200 kèo gần nhất), sắp theo ngày
+export async function layKeoSapToi(tuNgay) {
+  const q = query(collection(db, "matches"),
+    where("ngay", ">=", tuNgay), orderBy("ngay"), limit(200));
+  return (await getDocs(q)).docs.map(docThanhKeo);
+}
+
+export async function layKeo(id) {
+  const snap = await getDoc(doc(db, "matches", id));
+  return snap.exists() ? docThanhKeo(snap) : null;
+}
+
+// Mọi kèo liên quan tới một đội: đội đó đăng, hoặc đội đó được chốt
+export async function layKeoCuaDoi(uid) {
+  const [daDang, duocChot] = await Promise.all([
+    getDocs(query(collection(db, "matches"), where("doiDang", "==", uid))),
+    getDocs(query(collection(db, "matches"), where("doiNhan", "==", uid))),
+  ]);
+  return [...daDang.docs, ...duocChot.docs].map(docThanhKeo);
+}
+
+export function huyKeo(id) {
+  return updateDoc(doc(db, "matches", id), { trangThai: "da-huy", capNhatLuc: serverTimestamp() });
+}
+
+// ---------- Yêu cầu nhận kèo (collection "requests") ----------
+// Mỗi yêu cầu có id = "<idKèo>_<uidĐộiGửi>", nên một đội chỉ gửi được
+// 1 yêu cầu cho 1 kèo. Lưu kèm chuKeo (uid chủ kèo) để chủ kèo đọc được.
+//
+// Gửi / rút yêu cầu dùng "transaction": đọc kèo → ghi yêu cầu → cập nhật
+// bộ đếm soYeuCauCho và trạng thái kèo, TẤT CẢ cùng lúc. Nếu một bước lỗi
+// thì không bước nào được ghi, nên số liệu không bao giờ bị lệch.
+
+function idYeuCau(keoId, uid) { return `${keoId}_${uid}`; }
+
+export async function guiYeuCau(keoId, uid, doi, loiNhan) {
+  const keoRef = doc(db, "matches", keoId);
+  const ycRef = doc(db, "requests", idYeuCau(keoId, uid));
+  await runTransaction(db, async (tx) => {
+    const keoSnap = await tx.get(keoRef);
+    const ycSnap = await tx.get(ycRef);
+    if (!keoSnap.exists()) throw { code: "kss/khong-co-keo" };
+    const keo = keoSnap.data();
+    if (keo.doiDang === uid) throw { code: "kss/keo-cua-minh" };
+    if (!["dang-tim", "cho-xac-nhan"].includes(keo.trangThai)) throw { code: "kss/keo-da-dong" };
+    if (ycSnap.exists()) throw { code: "kss/da-gui" };
+
+    tx.set(ycRef, {
+      keoId,
+      chuKeo: keo.doiDang,
+      doiGui: uid,
+      doiTen: doi.ten,
+      doiTrinhDo: doi.trinhDo,
+      doiTruong: doi.doiTruong,
+      loiNhan,
+      trangThai: "cho",
+      taoLuc: serverTimestamp(),
+    });
+    tx.update(keoRef, {
+      soYeuCauCho: (keo.soYeuCauCho || 0) + 1,
+      trangThai: "cho-xac-nhan",
+    });
+  });
+}
+
+export async function rutYeuCau(keoId, uid) {
+  const keoRef = doc(db, "matches", keoId);
+  const ycRef = doc(db, "requests", idYeuCau(keoId, uid));
+  await runTransaction(db, async (tx) => {
+    const keoSnap = await tx.get(keoRef);
+    const ycSnap = await tx.get(ycRef);
+    if (!ycSnap.exists()) return; // đã rút rồi
+    const keo = keoSnap.data();
+    if (!["dang-tim", "cho-xac-nhan"].includes(keo.trangThai)) throw { code: "kss/keo-da-dong" };
+    const conLai = Math.max(0, (keo.soYeuCauCho || 0) - 1);
+    tx.delete(ycRef);
+    tx.update(keoRef, {
+      soYeuCauCho: conLai,
+      trangThai: conLai > 0 ? "cho-xac-nhan" : "dang-tim",
+    });
+  });
+}
+
+// Yêu cầu của đội mình cho 1 kèo (null nếu chưa gửi)
+export async function layYeuCauCuaToi(keoId, uid) {
+  const snap = await getDoc(doc(db, "requests", idYeuCau(keoId, uid)));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+// Chủ kèo: danh sách đội đã gửi yêu cầu cho kèo của mình
+export async function layYeuCauCuaKeo(keoId, chuKeoUid) {
+  const q = query(collection(db, "requests"),
+    where("keoId", "==", keoId), where("chuKeo", "==", chuKeoUid));
+  return (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+// Mọi yêu cầu đội mình đã gửi (cho tab "Yêu cầu đã gửi")
+export async function layYeuCauDaGui(uid) {
+  const q = query(collection(db, "requests"), where("doiGui", "==", uid));
+  return (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+// ---------- Chốt kèo (bước 5) ----------
+// Chấp nhận 1 đội:
+//   - kèo → "da-chot", ghi doiNhan (uid đội được chọn), doiNhanTen, chotLuc
+//   - yêu cầu được chọn → "chap-nhan"; các yêu cầu đang chờ khác → "tu-choi"
+//   - tạo 2 document ketNoi/{A}_{B} và ketNoi/{B}_{A}: đây là "giấy phép"
+//     để hai đội đọc số điện thoại của nhau (xem firestore.rules)
+// Tất cả nằm trong 1 transaction: hoặc xong hết, hoặc không có gì thay đổi.
+export async function chapNhanYeuCau(keoId, chuKeoUid, doiDuocChonUid) {
+  // Lấy danh sách yêu cầu trước (transaction chỉ đọc được từng document theo id)
+  const dsYeuCau = await layYeuCauCuaKeo(keoId, chuKeoUid);
+  const dangCho = dsYeuCau.filter((y) => y.trangThai === "cho");
+
+  const keoRef = doc(db, "matches", keoId);
+  await runTransaction(db, async (tx) => {
+    const keoSnap = await tx.get(keoRef);
+    const ycSnaps = await Promise.all(dangCho.map((y) => tx.get(doc(db, "requests", y.id))));
+    const keo = keoSnap.data();
+    if (!["dang-tim", "cho-xac-nhan"].includes(keo.trangThai)) throw { code: "kss/keo-da-dong" };
+
+    const ycChon = ycSnaps.find((s) => s.exists() && s.data().doiGui === doiDuocChonUid);
+    if (!ycChon || ycChon.data().trangThai !== "cho") throw { code: "kss/yc-khong-con" };
+
+    tx.update(keoRef, {
+      trangThai: "da-chot",
+      doiNhan: doiDuocChonUid,
+      doiNhanTen: ycChon.data().doiTen,
+      chotLuc: serverTimestamp(),
+      soYeuCauCho: 0,
+    });
+    for (const s of ycSnaps) {
+      if (!s.exists() || s.data().trangThai !== "cho") continue;
+      tx.update(s.ref, {
+        trangThai: s.data().doiGui === doiDuocChonUid ? "chap-nhan" : "tu-choi",
+        traLoiLuc: serverTimestamp(),
+      });
+    }
+    tx.set(doc(db, "ketNoi", `${chuKeoUid}_${doiDuocChonUid}`), { keoId, a: chuKeoUid, b: doiDuocChonUid });
+    tx.set(doc(db, "ketNoi", `${doiDuocChonUid}_${chuKeoUid}`), { keoId, a: doiDuocChonUid, b: chuKeoUid });
+  });
+}
+
+// Từ chối 1 đội: yêu cầu → "tu-choi", bộ đếm giảm 1, trạng thái kèo tính lại
+export async function tuChoiYeuCau(keoId, doiGuiUid) {
+  const keoRef = doc(db, "matches", keoId);
+  const ycRef = doc(db, "requests", `${keoId}_${doiGuiUid}`);
+  await runTransaction(db, async (tx) => {
+    const keoSnap = await tx.get(keoRef);
+    const ycSnap = await tx.get(ycRef);
+    const keo = keoSnap.data();
+    if (!["dang-tim", "cho-xac-nhan"].includes(keo.trangThai)) throw { code: "kss/keo-da-dong" };
+    if (!ycSnap.exists() || ycSnap.data().trangThai !== "cho") throw { code: "kss/yc-khong-con" };
+    const conLai = Math.max(0, (keo.soYeuCauCho || 0) - 1);
+    tx.update(ycRef, { trangThai: "tu-choi", traLoiLuc: serverTimestamp() });
+    tx.update(keoRef, { soYeuCauCho: conLai, trangThai: conLai > 0 ? "cho-xac-nhan" : "dang-tim" });
+  });
+}
+
+// ---------- Hoàn thành trận & đánh giá ----------
+// Mỗi đội đánh giá đội kia đúng 1 lần cho mỗi trận:
+//   danhGia/{idKèo}_{uidNgườiĐánhGiá}
+// Bấm "Hoàn thành" sẽ (trong cùng 1 transaction):
+//   - tạo document đánh giá
+//   - đánh dấu kèo: trangThai = "da-da", chuKeoXong / doiNhanXong = true
+export async function hoanThanhTran(keoId, uid, doiCuaToi, danhGia) {
+  const keoRef = doc(db, "matches", keoId);
+  const dgRef = doc(db, "danhGia", `${keoId}_${uid}`);
+  await runTransaction(db, async (tx) => {
+    const keoSnap = await tx.get(keoRef);
+    const dgSnap = await tx.get(dgRef);
+    const k = keoSnap.data();
+    if (!["da-chot", "da-da"].includes(k.trangThai)) throw { code: "kss/chua-chot" };
+    const laChu = k.doiDang === uid;
+    if (!laChu && k.doiNhan !== uid) throw { code: "kss/khong-phai-doi" };
+    if (dgSnap.exists() || (laChu ? k.chuKeoXong : k.doiNhanXong)) throw { code: "kss/da-danh-gia" };
+
+    tx.set(dgRef, {
+      keoId,
+      tuDoi: uid,
+      tuDoiTen: doiCuaToi.ten,
+      choDoi: laChu ? k.doiNhan : k.doiDang,
+      choDoiTen: laChu ? k.doiNhanTen : k.doiTen,
+      soSao: danhGia.soSao,
+      tags: danhGia.tags,
+      nhanXet: danhGia.nhanXet,
+      taoLuc: serverTimestamp(),
+    });
+    tx.update(keoRef, laChu
+      ? { trangThai: "da-da", chuKeoXong: true }
+      : { trangThai: "da-da", doiNhanXong: true });
+  });
+}
+
+// Mọi đánh giá một đội đã NHẬN được (để tính điểm trung bình)
+export async function layDanhGiaNhanDuoc(uid) {
+  const q = query(collection(db, "danhGia"), where("choDoi", "==", uid));
+  return (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+// Đánh giá mà đội "uid" đã viết cho 1 trận (null nếu chưa)
+export async function layDanhGia(keoId, uid) {
+  const snap = await getDoc(doc(db, "danhGia", `${keoId}_${uid}`));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+// ---------- Danh bạ sân bóng (collection "sanBong") ----------
+// Ai cũng xem được; chỉ admin thêm / sửa / xoá (xem firestore.rules).
+export async function laySanBong() {
+  const snap = await getDocs(query(collection(db, "sanBong"), orderBy("ten"), limit(300)));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+// id = null → thêm sân mới; có id → sửa sân đó
+export async function luuSan(id, san, uid) {
+  const duLieu = {
+    ten: san.ten, khuVuc: san.khuVuc, diaChi: san.diaChi,
+    soDienThoai: san.soDienThoai, loaiSan: san.loaiSan, ghiChu: san.ghiChu,
+    viDo: san.viDo ?? null, kinhDo: san.kinhDo ?? null, linkBanDo: san.linkBanDo || "",
+    capNhatBoi: uid, capNhatLuc: serverTimestamp(),
+  };
+  if (id) await setDoc(doc(db, "sanBong", id), duLieu);
+  else await addDoc(collection(db, "sanBong"), duLieu);
+}
+
+export function xoaSan(id) {
+  return deleteDoc(doc(db, "sanBong", id));
+}

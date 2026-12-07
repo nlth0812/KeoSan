@@ -1,0 +1,1897 @@
+// =============================================================
+//  app.js — LOGIC & GIAO DIỆN của Kèo Sân
+//  File này đọc dữ liệu từ data.js rồi "vẽ" ra từng trang.
+//  Cách chuyển trang: dùng phần sau dấu # trên địa chỉ web
+//    #trang-chu    → Trang chủ
+//    #tim-keo      → Tìm kèo
+//    #keo-k1       → Chi tiết kèo có id k1
+//    #dang-keo     → Đăng kèo
+//    #doi-cua-toi  → Đội bóng của tôi + Kèo của tôi
+// =============================================================
+
+import {
+  theoDoiDangNhap, dangKyEmail, dangNhapEmail, dangNhapGoogle,
+  guiEmailDatLaiMatKhau, dangXuat, layDoi, layLienHeDoi, luuDoi,
+  ghiLuotTruyCap, laAdmin, layThongKe,
+  dangKeo, layKeoSapToi, layKeo, layKeoCuaDoi, huyKeo,
+  laySanBong, luuSan, xoaSan,
+  guiYeuCau, rutYeuCau, layYeuCauCuaToi, layYeuCauCuaKeo, layYeuCauDaGui,
+  chapNhanYeuCau, tuChoiYeuCau,
+  hoanThanhTran, layDanhGiaNhanDuoc, layDanhGia,
+} from "./firebase.js";
+
+const app = document.getElementById("app");
+
+// Trạng thái đăng nhập (được cập nhật ở phần KHỞI ĐỘNG cuối file)
+let nguoiDung = null;  // { uid, email, ten } hoặc null
+let doiCuaToi = null;  // hồ sơ đội đọc từ Firestore, hoặc null nếu chưa tạo
+let laAdminToi = false; // true nếu tài khoản có document admins/{uid}
+
+// id đội của người đang đăng nhập (null nếu chưa có đội)
+function idDoiToi() { return doiCuaToi ? doiCuaToi.id : null; }
+
+// -------------------------------------------------------------
+// 1. HÀM TIỆN ÍCH NHỎ
+// -------------------------------------------------------------
+
+// Chống chèn mã độc: mọi chữ do người dùng nhập đều phải đi qua hàm này
+// trước khi đưa vào HTML.
+function escapeHtml(text) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function tenLoaiSan(id) { return (LOAI_SAN.find((s) => s.id === id) || {}).ten || id; }
+function tenTrinhDo(id) { return (TRINH_DO.find((t) => t.id === id) || {}).ten || id; }
+
+function dinhDangTien(so) {
+  return Number(so).toLocaleString("vi-VN") + "đ";
+}
+
+// "2026-12-08" → "Thứ Ba, 08/12"
+function dinhDangNgay(chuoiNgay) {
+  const [y, m, d] = chuoiNgay.split("-").map(Number);
+  const ngay = new Date(y, m - 1, d);
+  const thu = ["Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"][ngay.getDay()];
+  return `${thu}, ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
+}
+
+function homNay() { return ngaySau(0); } // ngaySau() nằm trong data.js
+
+// Nhãn tương đối: "Hôm nay", "Ngày mai"
+function nhanNgay(chuoiNgay) {
+  if (chuoiNgay === homNay()) return "Hôm nay";
+  if (chuoiNgay === ngaySau(1)) return "Ngày mai";
+  return dinhDangNgay(chuoiNgay);
+}
+
+function optionsHtml(danhSach, giaTriDangChon, chuDau) {
+  const dau = chuDau ? `<option value="">${chuDau}</option>` : "";
+  return dau + danhSach.map((x) => {
+    const id = typeof x === "string" ? x : x.id;
+    const ten = typeof x === "string" ? x : x.ten;
+    return `<option value="${escapeHtml(id)}" ${id === giaTriDangChon ? "selected" : ""}>${escapeHtml(ten)}</option>`;
+  }).join("");
+}
+
+// -------------------------------------------------------------
+// 2. KÈO TỪ FIRESTORE — vài hàm trợ giúp
+// -------------------------------------------------------------
+
+// Trang có thể tải chậm. Nếu người dùng đã bấm sang trang khác
+// trong lúc chờ, ta KHÔNG vẽ đè lên trang mới.
+function vanOTrang(hash) { return location.hash === hash; }
+
+function dangTai(chu) { return `<div class="empty">${chu || "Đang tải..."}</div>`; }
+
+// Báo lỗi. Nếu Firebase gửi kèm link tạo index (lỗi "failed-precondition"),
+// hiện link đó để bạn bấm tạo.
+function loiHtml(err) {
+  const link = String((err && err.message) || "").match(/https:\/\/console\.firebase\.google\.com\S+/);
+  return `<div class="notice notice-warn">${escapeHtml(loiTiengViet(err))}
+    ${link ? `<br><a href="${escapeHtml(link[0])}" target="_blank" rel="noopener">Bấm vào đây để tạo index</a>, đợi vài phút rồi tải lại trang.` : ""}</div>`;
+}
+
+function laKeoCuaToi(k) {
+  const toi = idDoiToi();
+  return toi !== null && (k.doiDang === toi || k.doiNhan === toi);
+}
+
+// Kèo còn "mở" để đội khác nhận: chưa qua ngày và đang tìm / chờ xác nhận
+function keoConMo(k) {
+  return k.ngay >= homNay() && (k.trangThai === "dang-tim" || k.trangThai === "cho-xac-nhan");
+}
+
+function sapXepTheoGio(ds) {
+  return ds.sort((a, b) => (a.ngay + a.gio).localeCompare(b.ngay + b.gio));
+}
+
+// -------------------------------------------------------------
+// 3. THẺ KÈO (dùng lại ở nhiều trang)
+// -------------------------------------------------------------
+function theKeoHtml(k) {
+  const tt = TRANG_THAI[trangThaiHienThi(k)];
+  const cuaToi = k.doiDang === idDoiToi();
+  return `
+    <a class="match-card ${cuaToi ? "is-mine" : ""}" href="#keo-${encodeURIComponent(k.id)}">
+      <div class="mc-time">
+        <b>${escapeHtml(k.gio)}</b>
+        <span>${escapeHtml(nhanNgay(k.ngay))}</span>
+      </div>
+      <div class="mc-body">
+        <div class="match-top">
+          <div class="match-team">${escapeHtml(k.doiTen)}${k.doiNhanTen ? ` <span class="vs">vs</span> ${escapeHtml(k.doiNhanTen)}` : ""}</div>
+          <span class="status ${tt.mau}">${tt.ten}</span>
+        </div>
+        <div class="match-place">${icon("pin")}${escapeHtml(k.san)}, ${escapeHtml(k.diaChiSan ? k.diaChiSan + ", " : "")}${escapeHtml(k.khuVuc)}</div>
+        <div class="chips">
+          <span class="chip chip-pitch">${escapeHtml(tenLoaiSan(k.loaiSan))}</span>
+          <span class="chip">${escapeHtml(tenTrinhDo(k.trinhDo))}</span>
+          <span class="chip chip-fee">${dinhDangTien(k.phi)}</span>
+          ${k.soDoiCan > 1 ? `<span class="chip">Cần ${Number(k.soDoiCan)} đội</span>` : ""}
+          ${linkChiDuong(k) ? `<span class="chip chip-gps">Có định vị</span>` : ""}
+          ${cuaToi ? `<span class="mine-tag">Đội bạn</span>` : ""}
+          ${k.soYeuCauCho > 0 && keoConMo(k) ? `<span class="chip chip-req">${Number(k.soYeuCauCho)} yêu cầu</span>` : ""}
+          ${canToiDanhGia(k) ? `<span class="chip chip-req">Chờ bạn đánh giá</span>` : ""}
+        </div>
+      </div>
+    </a>`;
+}
+
+// Icon nét mảnh, tô theo màu chữ (dùng lại ở nhiều chỗ)
+function icon(ten) {
+  const p = {
+    pin: '<path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/>',
+    search: '<circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/>',
+    paste: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/>',
+    gps: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+    phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
+  }[ten] || "";
+  return `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
+}
+
+// Trận mình tham gia, đã tới ngày đá, mà mình chưa bấm Hoàn thành
+function canToiDanhGia(k) {
+  if (!laKeoCuaToi(k) || k.ngay > homNay()) return false;
+  if (k.trangThai !== "da-chot" && k.trangThai !== "da-da") return false;
+  return k.doiDang === idDoiToi() ? !k.chuKeoXong : !k.doiNhanXong;
+}
+
+function danhSachHtml(ds, thongBaoRong) {
+  if (ds.length === 0) return `<div class="empty">${thongBaoRong}</div>`;
+  return `<div class="grid">${ds.map(theKeoHtml).join("")}</div>`;
+}
+
+// -------------------------------------------------------------
+// 4. CÁC TRANG
+// -------------------------------------------------------------
+
+// ---- Trang chủ ----
+async function trangChu() {
+  const hash = location.hash;
+  app.innerHTML = `
+    <section class="hero">
+      <svg class="hero-pitch" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <rect x="14" y="14" width="372" height="232" />
+        <line x1="200" y1="14" x2="200" y2="246" />
+        <circle cx="200" cy="130" r="42" />
+        <circle cx="200" cy="130" r="3" class="dot" />
+        <rect x="14" y="70" width="52" height="120" />
+        <rect x="334" y="70" width="52" height="120" />
+      </svg>
+      <div class="hero-inner">
+        <h1>Tìm đối thủ đá giao hữu ở Cần Thơ</h1>
+        <p class="hero-sub">Đăng kèo trong một phút. Đội khác ở Ninh Kiều, Cái Răng, Bình Thủy… thấy ngay và gửi yêu cầu. Chốt xong là có số điện thoại của nhau.</p>
+        <div class="hero-actions">
+          <a class="btn btn-cone" href="#tim-keo">Tìm kèo</a>
+          <a class="btn btn-chalk" href="#dang-keo">Đăng kèo</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="steps">
+      <div class="step"><div class="step-num">1</div><div><b>Đăng kèo</b><span class="small">Ngày giờ, sân, trình độ, phí dự kiến.</span></div></div>
+      <div class="step"><div class="step-num">2</div><div><b>Nhận yêu cầu</b><span class="small">Đội khác xem kèo và gửi yêu cầu nhận.</span></div></div>
+      <div class="step"><div class="step-num">3</div><div><b>Chốt kèo</b><span class="small">Chấp nhận một đội, hai bên thấy số liên hệ.</span></div></div>
+      <div class="step"><div class="step-num">4</div><div><b>Đá & đánh giá</b><span class="small">Sau trận, hai đội chấm lối chơi của nhau.</span></div></div>
+    </div>
+
+    <div class="section-head">
+      <h2>Kèo sắp diễn ra</h2>
+      <a href="#tim-keo">Xem tất cả →</a>
+    </div>
+    <div id="keo-moi">${dangTai()}</div>
+  `;
+  try {
+    const ds = sapXepTheoGio((await layKeoSapToi(homNay())).filter(keoConMo)).slice(0, 3);
+    if (!vanOTrang(hash)) return;
+    document.getElementById("keo-moi").innerHTML =
+      danhSachHtml(ds, `Chưa có kèo nào. <a href="#dang-keo">Hãy là đội đầu tiên đăng kèo!</a>`);
+  } catch (err) {
+    console.error(err);
+    if (vanOTrang(hash)) document.getElementById("keo-moi").innerHTML = loiHtml(err);
+  }
+}
+
+// ---- Tìm kèo ----
+// Bộ lọc được nhớ trong biến này khi bạn chuyển qua lại giữa các trang
+const boLoc = { khuVuc: "", ngay: "", loaiSan: "", trinhDo: "" };
+
+async function trangTimKeo() {
+  const hash = location.hash;
+  app.innerHTML = `
+    <h1>Tìm kèo</h1>
+    <form class="filters" id="form-loc">
+      <div class="field">
+        <label for="loc-khu-vuc">Khu vực</label>
+        <select id="loc-khu-vuc" name="khuVuc">${optionsHtml(KHU_VUC, boLoc.khuVuc, "Tất cả")}</select>
+      </div>
+      <div class="field">
+        <label for="loc-ngay">Ngày</label>
+        <input id="loc-ngay" name="ngay" type="date" min="${homNay()}" value="${escapeHtml(boLoc.ngay)}" />
+      </div>
+      <div class="field">
+        <label for="loc-loai-san">Loại sân</label>
+        <select id="loc-loai-san" name="loaiSan">${optionsHtml(LOAI_SAN, boLoc.loaiSan, "Tất cả")}</select>
+      </div>
+      <div class="field">
+        <label for="loc-trinh-do">Trình độ</label>
+        <select id="loc-trinh-do" name="trinhDo">${optionsHtml(TRINH_DO, boLoc.trinhDo, "Tất cả")}</select>
+      </div>
+      <div class="actions">
+        <span class="result-count" id="so-ket-qua"></span>
+        <button type="button" class="btn btn-outline" id="xoa-loc">Xoá lọc</button>
+      </div>
+    </form>
+    <div id="ket-qua">${dangTai("Đang tải danh sách kèo...")}</div>
+  `;
+
+  // Tải danh sách 1 lần, sau đó lọc ngay trên máy (nhanh, không tốn lượt đọc)
+  let dsKeo = null;
+
+  function veKetQua() {
+    if (!dsKeo) return;
+    const ds = dsKeo.filter((k) =>
+      (!boLoc.khuVuc || k.khuVuc === boLoc.khuVuc) &&
+      (!boLoc.ngay || k.ngay === boLoc.ngay) &&
+      (!boLoc.loaiSan || k.loaiSan === boLoc.loaiSan) &&
+      (!boLoc.trinhDo || k.trinhDo === boLoc.trinhDo));
+    document.getElementById("so-ket-qua").textContent = `${ds.length} kèo phù hợp`;
+    document.getElementById("ket-qua").innerHTML = danhSachHtml(ds, dsKeo.length === 0
+      ? `Chưa có kèo nào đang mở. <a href="#dang-keo">Đăng kèo đầu tiên</a>`
+      : "Không có kèo nào khớp bộ lọc. Thử bỏ bớt điều kiện, hoặc tự đăng kèo.");
+  }
+
+  document.getElementById("form-loc").addEventListener("input", (e) => {
+    boLoc[e.target.name] = e.target.value;
+    veKetQua();
+  });
+  document.getElementById("xoa-loc").addEventListener("click", () => {
+    Object.keys(boLoc).forEach((k) => (boLoc[k] = ""));
+    document.getElementById("form-loc").reset();
+    veKetQua();
+  });
+
+  try {
+    const ds = await layKeoSapToi(homNay());
+    if (!vanOTrang(hash)) return;
+    dsKeo = sapXepTheoGio(ds.filter(keoConMo));
+    veKetQua();
+  } catch (err) {
+    console.error(err);
+    if (vanOTrang(hash)) document.getElementById("ket-qua").innerHTML = loiHtml(err);
+  }
+}
+
+// ---- Chi tiết kèo ----
+async function trangChiTiet(id, thongBao) {
+  const hash = location.hash;
+  app.innerHTML = `<a class="back" href="#tim-keo">← Quay lại danh sách</a>${dangTai()}`;
+
+  // Đọc kèo; nếu đã đăng nhập thì đọc thêm yêu cầu liên quan
+  let k, yeuCauCuaToi = null, dsYeuCau = [];
+  let lienHe = null, loiLienHe = null;
+  let diemDoiDang = null;        // điểm đánh giá của đội đăng kèo
+  const diemDoiGui = {};         // điểm của từng đội gửi yêu cầu (cho chủ kèo xem)
+  let dgCuaToi = null, dgDoiKia = null; // đánh giá 2 chiều của trận này
+  try {
+    k = await layKeo(id);
+    if (k) diemDoiDang = tinhDiem(await layDanhGiaNhanDuoc(k.doiDang));
+    if (k && nguoiDung) {
+      if (k.doiDang === nguoiDung.uid) {
+        if (keoConMo(k)) {
+          dsYeuCau = await layYeuCauCuaKeo(id, nguoiDung.uid);
+          await Promise.all(dsYeuCau.map(async (y) => {
+            diemDoiGui[y.doiGui] = tinhDiem(await layDanhGiaNhanDuoc(y.doiGui));
+          }));
+        }
+      } else {
+        yeuCauCuaToi = await layYeuCauCuaToi(id, nguoiDung.uid);
+      }
+      // Kèo đã chốt / đã đá và mình là một trong hai đội → đọc số của đội kia
+      // và đánh giá 2 chiều. Firestore chỉ cho đọc số khi có "ketNoi" (xem firestore.rules).
+      if ((k.trangThai === "da-chot" || k.trangThai === "da-da") && laKeoCuaToi(k)) {
+        const doiKia = k.doiDang === nguoiDung.uid ? k.doiNhan : k.doiDang;
+        try { lienHe = await layLienHeDoi(doiKia); }
+        catch (e) { console.error(e); loiLienHe = e; }
+        [dgCuaToi, dgDoiKia] = await Promise.all([layDanhGia(id, nguoiDung.uid), layDanhGia(id, doiKia)]);
+      }
+    }
+  } catch (err) {
+    console.error(err);
+    if (vanOTrang(hash)) app.innerHTML = `<a class="back" href="#tim-keo">← Quay lại</a>${loiHtml(err)}`;
+    return;
+  }
+  if (!vanOTrang(hash)) return;
+  if (!k) {
+    app.innerHTML = `<a class="back" href="#tim-keo">← Quay lại</a><div class="empty">Không tìm thấy kèo này. Có thể link bị sai.</div>`;
+    return;
+  }
+
+  const tt = TRANG_THAI[trangThaiHienThi(k)];
+  const cuaToi = nguoiDung && k.doiDang === nguoiDung.uid;
+  const daQuaNgay = k.ngay < homNay();
+  const soYeuCau = k.soYeuCauCho || 0;
+
+  // ----- Khu vực hành động: tuỳ bạn là ai và kèo đang ở trạng thái nào -----
+  let hanhDongHtml = "";
+
+  if (cuaToi && keoConMo(k)) {
+    // CHỦ KÈO: xem danh sách đội đã gửi yêu cầu
+    const dsCho = dsYeuCau.filter((y) => y.trangThai === "cho")
+      .sort((a, b) => (a.taoLuc?.seconds || 0) - (b.taoLuc?.seconds || 0));
+    hanhDongHtml = `
+      <h3>Yêu cầu nhận kèo (${dsCho.length})</h3>
+      ${dsCho.length === 0
+        ? `<p class="team-meta">Chưa có đội nào gửi yêu cầu. Chia sẻ link kèo này để nhiều đội thấy hơn.</p>`
+        : dsCho.map((y) => `
+          <div class="request">
+            <div class="team-avatar sm">${escapeHtml(y.doiTen[0].toUpperCase())}</div>
+            <div class="request-body">
+              <b>${escapeHtml(y.doiTen)}</b>
+              <span class="team-meta">Trình độ: ${escapeHtml(tenTrinhDo(y.doiTrinhDo))} · ${escapeHtml(y.doiTruong)} · ${escapeHtml(thoiGianTruoc(y.taoLuc))}</span>
+              ${diemHtml(diemDoiGui[y.doiGui])}
+              ${y.loiNhan ? `<p class="request-msg">“${escapeHtml(y.loiNhan)}”</p>` : ""}
+              <div class="btn-row" data-vung="${escapeHtml(y.doiGui)}">
+                <button class="btn btn-primary" data-chap-nhan="${escapeHtml(y.doiGui)}" data-ten="${escapeHtml(y.doiTen)}">Chấp nhận</button>
+                <button class="btn btn-outline" data-tu-choi="${escapeHtml(y.doiGui)}" data-ten="${escapeHtml(y.doiTen)}">Từ chối</button>
+              </div>
+            </div>
+          </div>`).join("")}
+      ${dsCho.length ? `<p class="team-meta">Chấp nhận 1 đội là kèo được chốt: hai đội thấy số điện thoại của nhau, các đội còn lại tự động bị từ chối.</p>` : ""}
+      <div id="thong-bao-tra-loi" aria-live="polite"></div>
+      <div id="vung-huy" style="margin-top:14px">
+        <button class="btn btn-outline btn-block" id="nut-huy">Huỷ kèo này</button>
+      </div>`;
+  } else if (keoConMo(k) && !(yeuCauCuaToi && yeuCauCuaToi.trangThai === "tu-choi")) {
+    // ĐỘI KHÁC: gửi / rút yêu cầu
+    if (!nguoiDung) {
+      hanhDongHtml = `<a class="btn btn-primary btn-block" href="#doi-cua-toi">Đăng nhập để gửi yêu cầu</a>`;
+    } else if (!doiCuaToi) {
+      hanhDongHtml = `<a class="btn btn-primary btn-block" href="#doi-cua-toi">Tạo hồ sơ đội để gửi yêu cầu</a>`;
+    } else if (yeuCauCuaToi) {
+      hanhDongHtml = `
+        <div class="notice notice-info">
+          📨 Đội bạn đã gửi yêu cầu ${escapeHtml(thoiGianTruoc(yeuCauCuaToi.taoLuc))}. Đang chờ <b>${escapeHtml(k.doiTen)}</b> trả lời.
+          ${yeuCauCuaToi.loiNhan ? `<br>Lời nhắn: “${escapeHtml(yeuCauCuaToi.loiNhan)}”` : ""}
+        </div>
+        <div id="vung-rut"><button class="btn btn-outline btn-block" id="nut-rut">Rút yêu cầu</button></div>`;
+    } else {
+      hanhDongHtml = `
+        <form id="form-yeu-cau" novalidate>
+          <div class="field">
+            <label for="yc-loi-nhan">Lời nhắn cho ${escapeHtml(k.doiTen)} (không bắt buộc)</label>
+            <textarea id="yc-loi-nhan" name="loiNhan" rows="2" maxlength="200" placeholder="VD: Đội mình trình độ tương đương, chia đôi tiền sân nhé!"></textarea>
+          </div>
+          <div id="thong-bao-yc" aria-live="polite"></div>
+          <button class="btn btn-primary btn-block" type="submit" style="margin-top:10px">Gửi yêu cầu nhận kèo</button>
+          <p class="team-meta">Gửi với tên đội <b>${escapeHtml(doiCuaToi.ten)}</b>. Số điện thoại chỉ được chia sẻ khi kèo được chốt.</p>
+        </form>`;
+    }
+  } else if ((k.trangThai === "da-chot" || k.trangThai === "da-da") && laKeoCuaToi(k)) {
+    // HAI ĐỘI ĐÃ CHỐT: hiện liên hệ của đội kia
+    const tenDoiKia = cuaToi ? k.doiNhanTen : k.doiTen;
+    const daDa = trangThaiHienThi(k) === "da-da";
+    let soHtml;
+    if (lienHe) {
+      const soGoi = lienHe.replace(/[^\d+]/g, "");
+      soHtml = `<a class="phone" href="tel:${escapeHtml(soGoi)}">📞 ${escapeHtml(lienHe)}</a>
+        <span class="team-meta">Bấm để gọi, hoặc tìm số này trên Zalo.</span>`;
+    } else {
+      soHtml = `<span class="team-meta">Chưa đọc được số liên hệ${loiLienHe ? `: ${escapeHtml(loiTiengViet(loiLienHe))}` : "."}</span>`;
+    }
+    hanhDongHtml = `
+      <div class="confirmed">
+        <div class="confirmed-title">${daDa ? "🏁 Trận đã diễn ra" : "🤝 Đã chốt kèo"} với <b>${escapeHtml(tenDoiKia)}</b></div>
+        ${soHtml}
+        ${daDa ? "" : `<p class="team-meta" style="margin:8px 0 0">Hai đội tự liên hệ để xác nhận giờ, sân, màu áo và cách chia tiền sân.</p>`}
+      </div>
+      ${phanHoanThanhHtml(k, tenDoiKia, dgCuaToi, dgDoiKia)}
+      ${cuaToi && !daDa && k.trangThai === "da-chot" && k.ngay > homNay() ? `
+        <div id="vung-huy" style="margin-top:14px">
+          <button class="btn btn-outline btn-block" id="nut-huy">Huỷ kèo đã chốt</button>
+        </div>` : ""}`;
+  } else if (yeuCauCuaToi && yeuCauCuaToi.trangThai === "tu-choi") {
+    hanhDongHtml = `<div class="notice notice-warn">${escapeHtml(k.doiTen)} đã từ chối yêu cầu của đội bạn${k.trangThai === "da-chot" ? " (kèo đã chốt với đội khác)" : ""}.</div>`;
+  } else if (k.trangThai === "da-chot" || k.trangThai === "da-da") {
+    hanhDongHtml = `<div class="notice notice-info">Kèo này đã chốt đối thủ${k.doiNhanTen ? `: ${escapeHtml(k.doiNhanTen)}` : ""}.</div>`;
+  } else if (k.trangThai === "da-huy") {
+    hanhDongHtml = `<div class="notice notice-warn">Kèo này đã bị huỷ.</div>`;
+  } else if (daQuaNgay && (k.trangThai === "dang-tim" || k.trangThai === "cho-xac-nhan")) {
+    hanhDongHtml = `<div class="notice notice-info">Kèo đã qua ngày mà chưa chốt được đối thủ.</div>`;
+  }
+
+  const thongBaoHtml = {
+    "da-dang": `<div class="notice notice-ok">✅ Đã đăng kèo! Mọi người vào mục Tìm kèo đều thấy kèo này.</div>`,
+    "da-gui": `<div class="notice notice-ok">✅ Đã gửi yêu cầu! ${escapeHtml(k.doiTen)} sẽ thấy yêu cầu của bạn trong kèo này.</div>`,
+    "da-rut": `<div class="notice notice-ok">Đã rút yêu cầu.</div>`,
+    "da-chot": `<div class="notice notice-ok">🎉 Đã chốt kèo! Số điện thoại của đội kia hiện bên dưới.</div>`,
+    "da-tu-choi": `<div class="notice notice-ok">Đã từ chối yêu cầu.</div>`,
+    "da-hoan-thanh": `<div class="notice notice-ok">🏁 Đã hoàn thành trận và gửi đánh giá. Cảm ơn bạn!</div>`,
+  }[thongBao] || "";
+
+  app.innerHTML = `
+    <a class="back" href="#tim-keo">← Quay lại danh sách</a>
+    ${thongBaoHtml}
+    <article class="detail">
+      <div class="match-top">
+        <div>
+          <h1 style="font-size:1.4rem">${escapeHtml(k.doiTen)}</h1>
+          <div class="team-meta">Đội trưởng: ${escapeHtml(k.doiTruong)} · Trình độ đội: ${escapeHtml(tenTrinhDo(k.doiTrinhDo))}</div>
+          ${diemHtml(diemDoiDang)}
+        </div>
+        <span class="status ${tt.mau}">${tt.ten}</span>
+      </div>
+      <dl>
+        <dt>Thời gian</dt><dd>${escapeHtml(k.gio)} · ${escapeHtml(dinhDangNgay(k.ngay))}</dd>
+        <dt>Sân</dt><dd>${escapeHtml(k.san)} (${escapeHtml(k.khuVuc)})
+          ${k.diaChiSan ? `<div class="team-meta" style="font-weight:400">${escapeHtml(k.diaChiSan)}</div>` : ""}
+          ${linkChiDuong(k) ? `<div style="margin-top:8px">${nutChiDuongHtml(k)}</div>` : ""}</dd>
+        <dt>Loại sân</dt><dd>${escapeHtml(tenLoaiSan(k.loaiSan))}</dd>
+        <dt>Trình độ muốn</dt><dd>${escapeHtml(tenTrinhDo(k.trinhDo))}</dd>
+        <dt>Phí sân dự kiến</dt><dd>${dinhDangTien(k.phi)}</dd>
+        <dt>Số đội cần</dt><dd>${Number(k.soDoiCan)}</dd>
+        ${keoConMo(k) ? `<dt>Yêu cầu</dt><dd>${soYeuCau > 0 ? `${soYeuCau} đội đang chờ trả lời` : "Chưa có"}</dd>` : ""}
+        ${k.ghiChu ? `<dt>Ghi chú</dt><dd style="font-weight:400">${escapeHtml(k.ghiChu)}</dd>` : ""}
+      </dl>
+      ${hanhDongHtml}
+    </article>
+  `;
+
+  // ----- Gửi yêu cầu -----
+  const formYc = document.getElementById("form-yeu-cau");
+  if (formYc) {
+    formYc.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const nut = formYc.querySelector("button[type=submit]");
+      nut.disabled = true;
+      nut.textContent = "Đang gửi...";
+      try {
+        await guiYeuCau(id, nguoiDung.uid, doiCuaToi, formYc.loiNhan.value.trim());
+        trangChiTiet(id, "da-gui"); // tải lại từ máy chủ để thấy trạng thái thật
+      } catch (err) {
+        console.error(err);
+        document.getElementById("thong-bao-yc").innerHTML = loiHtml(err);
+        nut.disabled = false;
+        nut.textContent = "Gửi yêu cầu nhận kèo";
+      }
+    });
+  }
+
+  // ----- Rút yêu cầu (hỏi lại ngay trên trang) -----
+  const nutRut = document.getElementById("nut-rut");
+  if (nutRut) {
+    nutRut.addEventListener("click", () => {
+      const vung = document.getElementById("vung-rut");
+      vung.innerHTML = `
+        <div class="notice notice-warn">Rút yêu cầu? ${escapeHtml(k.doiTen)} sẽ không thấy đội bạn trong danh sách nữa.</div>
+        <div class="btn-row">
+          <button class="btn btn-outline" id="rut-khong">Không</button>
+          <button class="btn btn-danger" id="rut-co" style="flex:1">Rút yêu cầu</button>
+        </div>`;
+      document.getElementById("rut-khong").addEventListener("click", () => trangChiTiet(id));
+      const nutCo = document.getElementById("rut-co");
+      nutCo.addEventListener("click", async () => {
+        nutCo.disabled = true;
+        try {
+          await rutYeuCau(id, nguoiDung.uid);
+          trangChiTiet(id, "da-rut");
+        } catch (err) {
+          vung.innerHTML = loiHtml(err);
+        }
+      });
+    });
+  }
+
+  // ----- Hoàn thành trận & đánh giá -----
+  const formHt = document.getElementById("form-hoan-thanh");
+  if (formHt) {
+    // Tô sáng các ngôi sao khi chọn
+    const capNhatSao = () => {
+      const chon = Number((formHt.querySelector("input[name=soSao]:checked") || {}).value || 0);
+      formHt.querySelectorAll(".star").forEach((el) => el.classList.toggle("on", Number(el.dataset.v) <= chon));
+      formHt.querySelector("#chu-sao").textContent = chon ? ["", "Rất tệ", "Chưa tốt", "Bình thường", "Tốt", "Tuyệt vời"][chon] : "";
+    };
+    formHt.addEventListener("change", (e) => {
+      if (e.target.name === "soSao") capNhatSao();
+      if (e.target.name === "tags") {
+        const daChon = formHt.querySelectorAll("input[name=tags]:checked");
+        if (daChon.length > 5) e.target.checked = false; // tối đa 5 nhãn
+      }
+    });
+    formHt.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const tb = document.getElementById("thong-bao-ht");
+      const soSao = Number((formHt.querySelector("input[name=soSao]:checked") || {}).value || 0);
+      if (!soSao) {
+        tb.innerHTML = `<div class="notice notice-warn">Chọn số sao cho lối chơi của đội bạn.</div>`;
+        return;
+      }
+      const tags = [...formHt.querySelectorAll("input[name=tags]:checked")].map((c) => c.value);
+      const nut = formHt.querySelector("button[type=submit]");
+      nut.disabled = true;
+      nut.textContent = "Đang gửi...";
+      try {
+        await hoanThanhTran(id, nguoiDung.uid, doiCuaToi, { soSao, tags, nhanXet: formHt.nhanXet.value.trim() });
+        trangChiTiet(id, "da-hoan-thanh");
+      } catch (err) {
+        console.error(err);
+        tb.innerHTML = loiHtml(err);
+        nut.disabled = false;
+        nut.textContent = "Hoàn thành & gửi đánh giá";
+      }
+    });
+  }
+
+  // ----- Chấp nhận / Từ chối (chủ kèo), hỏi lại ngay trên trang -----
+  function hoiLai(nut, cauHoi, chuNutCo, laNguyHiem, hanhDong, thongBaoSau) {
+    const vung = nut.closest(".btn-row");
+    const vungCu = vung.innerHTML;
+    vung.innerHTML = `
+      <div class="notice notice-warn" style="width:100%;margin:0 0 8px">${cauHoi}</div>
+      <button class="btn btn-outline" data-khong>Không</button>
+      <button class="btn ${laNguyHiem ? "btn-danger" : "btn-primary"}" data-co style="flex:1">${chuNutCo}</button>`;
+    vung.querySelector("[data-khong]").addEventListener("click", () => trangChiTiet(id));
+    const nutCo = vung.querySelector("[data-co]");
+    nutCo.addEventListener("click", async () => {
+      nutCo.disabled = true;
+      nutCo.textContent = "Đang xử lý...";
+      try {
+        await hanhDong();
+        trangChiTiet(id, thongBaoSau);
+      } catch (err) {
+        console.error(err);
+        vung.innerHTML = vungCu;
+        document.getElementById("thong-bao-tra-loi").innerHTML = loiHtml(err);
+        ganNutTraLoi(vung);
+      }
+    });
+  }
+  function ganNutTraLoi(goc) {
+    goc.querySelectorAll("[data-chap-nhan]").forEach((nut) => {
+      nut.addEventListener("click", () => {
+        const khac = soYeuCau - 1;
+        hoiLai(nut,
+          `Chốt kèo với <b>${escapeHtml(nut.dataset.ten)}</b>?${khac > 0 ? ` ${khac} đội còn lại sẽ tự động bị từ chối.` : ""}`,
+          "Chốt kèo", false,
+          () => chapNhanYeuCau(id, nguoiDung.uid, nut.dataset.chapNhan), "da-chot");
+      });
+    });
+    goc.querySelectorAll("[data-tu-choi]").forEach((nut) => {
+      nut.addEventListener("click", () => {
+        hoiLai(nut, `Từ chối <b>${escapeHtml(nut.dataset.ten)}</b>?`, "Từ chối", true,
+          () => tuChoiYeuCau(id, nut.dataset.tuChoi), "da-tu-choi");
+      });
+    });
+  }
+  ganNutTraLoi(app);
+
+  // ----- Huỷ kèo (chủ kèo) -----
+  const nutHuy = document.getElementById("nut-huy");
+  if (nutHuy) {
+    nutHuy.addEventListener("click", () => {
+      const vung = document.getElementById("vung-huy");
+      vung.innerHTML = `
+        <div class="notice notice-warn">Huỷ kèo này? Việc này không khôi phục được.
+          ${k.trangThai === "da-chot" ? `<br>Hãy báo trước cho <b>${escapeHtml(k.doiNhanTen)}</b> qua điện thoại.` : ""}
+          ${soYeuCau > 0 ? `<br>${soYeuCau} đội đang chờ sẽ thấy kèo đã bị huỷ.` : ""}</div>
+        <div class="btn-row">
+          <button class="btn btn-outline" id="huy-khong">Không</button>
+          <button class="btn btn-danger" id="huy-co" style="flex:1">Huỷ kèo</button>
+        </div>`;
+      document.getElementById("huy-khong").addEventListener("click", () => trangChiTiet(id));
+      const nutCo = document.getElementById("huy-co");
+      nutCo.addEventListener("click", async () => {
+        nutCo.disabled = true;
+        try {
+          await huyKeo(id);
+          trangChiTiet(id);
+        } catch (err) {
+          vung.innerHTML = loiHtml(err);
+        }
+      });
+    });
+  }
+}
+
+// "vừa xong", "15 phút trước", "3 giờ trước", "2 ngày trước"
+function thoiGianTruoc(ts) {
+  if (!ts || !ts.seconds) return "vừa xong";
+  const giay = Math.floor(Date.now() / 1000) - ts.seconds;
+  if (giay < 60) return "vừa xong";
+  if (giay < 3600) return `${Math.floor(giay / 60)} phút trước`;
+  if (giay < 86400) return `${Math.floor(giay / 3600)} giờ trước`;
+  return `${Math.floor(giay / 86400)} ngày trước`;
+}
+
+// Trạng thái để HIỂN THỊ: kèo đã chốt mà đã qua ngày đá → "Đã đá"
+function trangThaiHienThi(k) {
+  if (k.trangThai === "da-chot" && k.ngay < homNay()) return "da-da";
+  return TRANG_THAI[k.trangThai] ? k.trangThai : "dang-tim";
+}
+
+
+// -------------------------------------------------------------
+// ĐÁNH GIÁ — các hàm hiển thị
+// -------------------------------------------------------------
+
+// Từ danh sách đánh giá → { tb: 4.3, so: 6, tags: {fair-play: 3, ...} } hoặc null
+function tinhDiem(ds) {
+  if (!ds || ds.length === 0) return null;
+  const tong = ds.reduce((t, d) => t + d.soSao, 0);
+  const tags = {};
+  ds.forEach((d) => (d.tags || []).forEach((t) => (tags[t] = (tags[t] || 0) + 1)));
+  return { tb: tong / ds.length, so: ds.length, tags };
+}
+
+function tenNhan(id) { return (NHAN_DANH_GIA.find((n) => n.id === id) || { ten: id }).ten; }
+function laNhanTot(id) { return (NHAN_DANH_GIA.find((n) => n.id === id) || {}).tot !== false; }
+
+function saoChu(n) { return "★".repeat(n) + "☆".repeat(5 - n); }
+
+// Dòng nhỏ "⭐ 4.3 · 6 đánh giá · Fair-play (3)"
+function diemHtml(diem) {
+  if (!diem) return `<div class="rating muted">Chưa có đánh giá</div>`;
+  const nhanNoiBat = Object.entries(diem.tags).sort((a, b) => b[1] - a[1]).slice(0, 2)
+    .map(([id, so]) => `<span class="tag ${laNhanTot(id) ? "" : "tag-bad"}">${escapeHtml(tenNhan(id))} (${so})</span>`).join("");
+  return `<div class="rating"><b>⭐ ${diem.tb.toFixed(1)}</b> · ${diem.so} đánh giá ${nhanNoiBat}</div>`;
+}
+
+// Khung hiển thị 1 đánh giá
+function theDanhGiaHtml(dg, tieuDe) {
+  return `
+    <div class="review">
+      <div class="review-head">
+        <span>${tieuDe}</span>
+        <span class="stars-text" aria-label="${dg.soSao} trên 5 sao">${saoChu(dg.soSao)}</span>
+      </div>
+      ${(dg.tags || []).length ? `<div class="chips">${dg.tags.map((t) =>
+        `<span class="tag ${laNhanTot(t) ? "" : "tag-bad"}">${escapeHtml(tenNhan(t))}</span>`).join("")}</div>` : ""}
+      ${dg.nhanXet ? `<p class="review-text">“${escapeHtml(dg.nhanXet)}”</p>` : ""}
+    </div>`;
+}
+
+// Phần "Hoàn thành & đánh giá" trong chi tiết kèo đã chốt
+function phanHoanThanhHtml(k, tenDoiKia, dgCuaToi, dgDoiKia) {
+  const toiLaChu = k.doiDang === idDoiToi();
+  const kiaDaXong = toiLaChu ? k.doiNhanXong : k.chuKeoXong;
+
+  // Chưa tới ngày đá
+  if (k.ngay > homNay()) {
+    return `<p class="team-meta" style="margin-top:12px">Sau trận, đội trưởng bấm <b>Hoàn thành</b> để đánh giá lối chơi của ${escapeHtml(tenDoiKia)}.</p>`;
+  }
+
+  // Mình đã đánh giá
+  if (dgCuaToi) {
+    return `
+      <h3>Đánh giá trận đấu</h3>
+      ${theDanhGiaHtml(dgCuaToi, `Bạn đánh giá <b>${escapeHtml(tenDoiKia)}</b>`)}
+      ${dgDoiKia
+        ? theDanhGiaHtml(dgDoiKia, `<b>${escapeHtml(tenDoiKia)}</b> đánh giá đội bạn`)
+        : `<p class="team-meta">${escapeHtml(tenDoiKia)} ${kiaDaXong ? "đã hoàn thành" : "chưa bấm hoàn thành"}.</p>`}`;
+  }
+
+  // Chưa đánh giá → form
+  return `
+    <form id="form-hoan-thanh" class="rate-form" novalidate>
+      <h3>Hoàn thành trận & đánh giá ${escapeHtml(tenDoiKia)}</h3>
+      <fieldset class="field">
+        <legend>Lối chơi của đội bạn *</legend>
+        <div class="stars" role="radiogroup">
+          ${[1, 2, 3, 4, 5].map((v) => `
+            <label class="star" data-v="${v}">
+              <input type="radio" name="soSao" value="${v}" /><span aria-hidden="true">★</span>
+              <span class="sr-only">${v} sao</span>
+            </label>`).join("")}
+          <span id="chu-sao" class="team-meta"></span>
+        </div>
+      </fieldset>
+      <fieldset class="field">
+        <legend>Điểm nổi bật <span class="hint">(tối đa 5)</span></legend>
+        <div class="check-row">
+          ${NHAN_DANH_GIA.map((n) => `
+            <label class="check ${n.tot ? "" : "check-bad"}"><input type="checkbox" name="tags" value="${n.id}" /> ${escapeHtml(n.ten)}</label>`).join("")}
+        </div>
+      </fieldset>
+      <div class="field">
+        <label for="ht-nhan-xet">Nhận xét (không bắt buộc)</label>
+        <textarea id="ht-nhan-xet" name="nhanXet" rows="2" maxlength="300" placeholder="VD: Đội đá đẹp, đúng giờ, hẹn kèo sau!"></textarea>
+      </div>
+      <div id="thong-bao-ht" aria-live="polite"></div>
+      <button class="btn btn-primary btn-block" type="submit">Hoàn thành & gửi đánh giá</button>
+      <p class="team-meta">Đánh giá không sửa được sau khi gửi và sẽ hiện công khai trên hồ sơ của ${escapeHtml(tenDoiKia)}.</p>
+    </form>`;
+}
+
+// ---- Đăng kèo ----
+function trangDangKeo() {
+  // Phải đăng nhập và có hồ sơ đội thì mới đăng kèo được
+  if (!nguoiDung || !doiCuaToi) {
+    app.innerHTML = `
+      <h1>Đăng kèo</h1>
+      <div class="empty">
+        <p>${!nguoiDung ? "Bạn cần đăng nhập để đăng kèo." : "Bạn cần tạo hồ sơ đội trước khi đăng kèo."}</p>
+        <a class="btn btn-primary" href="#doi-cua-toi">${!nguoiDung ? "Đăng nhập" : "Tạo hồ sơ đội"}</a>
+      </div>`;
+    return;
+  }
+  const doi = doiCuaToi;
+  app.innerHTML = `
+    <h1>Đăng kèo</h1>
+    <p class="team-meta">Đăng với tên đội <b>${escapeHtml(doi.ten)}</b>. Số điện thoại của bạn không hiện trên kèo.</p>
+    <form class="form-card" id="form-dang" novalidate>
+      <div class="form-grid">
+        <div class="field">
+          <label for="f-ngay">Ngày đá *</label>
+          <input id="f-ngay" name="ngay" type="date" min="${homNay()}" required />
+          <span class="error"></span>
+        </div>
+        <div class="field">
+          <label for="f-gio">Giờ bắt đầu *</label>
+          <input id="f-gio" name="gio" type="time" required />
+          <span class="error"></span>
+        </div>
+        <div class="field span-2" id="chon-san-vung">
+          <label for="f-chon-san">Sân *</label>
+          <select id="f-chon-san" name="chonSan" disabled><option value="">Đang tải danh sách sân...</option></select>
+          <span class="hint">Chọn sân trong danh bạ để tự điền khu vực, địa chỉ và vị trí GPS.</span>
+          <span class="error"></span>
+        </div>
+        <div class="san-info span-2" id="san-info" hidden></div>
+        <div class="field span-2" id="o-ten-san" hidden>
+          <label for="f-san">Tên sân *</label>
+          <input id="f-san" name="san" type="text" maxlength="80" value="" placeholder="VD: Sân bóng Viva" required />
+          <span class="error"></span>
+        </div>
+        <div class="field">
+          <label for="f-khu-vuc">Khu vực *</label>
+          <select id="f-khu-vuc" name="khuVuc" required>${optionsHtml(KHU_VUC, doi.khuVuc, "Chọn khu vực")}</select>
+          <span class="error"></span>
+        </div>
+        <div class="field">
+          <label for="f-loai-san">Loại sân *</label>
+          <select id="f-loai-san" name="loaiSan" required>${optionsHtml(LOAI_SAN, doi.loaiSan[0], "Chọn loại sân")}</select>
+          <span class="error"></span>
+        </div>
+        <div class="field">
+          <label for="f-trinh-do">Trình độ mong muốn *</label>
+          <select id="f-trinh-do" name="trinhDo" required>${optionsHtml(TRINH_DO, doi.trinhDo, "Chọn trình độ")}</select>
+          <span class="error"></span>
+        </div>
+        <div class="field">
+          <label for="f-phi">Phí sân dự kiến (đồng) *</label>
+          <input id="f-phi" name="phi" type="number" inputmode="numeric" min="0" step="10000" placeholder="VD: 500000" required />
+          <span class="hint">Tổng tiền sân, hai đội tự thoả thuận chia.</span>
+          <span class="error"></span>
+        </div>
+        <div class="field">
+          <label for="f-so-doi">Số đội cần tìm *</label>
+          <select id="f-so-doi" name="soDoiCan">
+            <option value="1">1 đội</option><option value="2">2 đội</option><option value="3">3 đội</option>
+          </select>
+          <span class="error"></span>
+        </div>
+        ${oViTriHtml()}
+        <div class="field span-2">
+          <label for="f-ghi-chu">Ghi chú</label>
+          <textarea id="f-ghi-chu" name="ghiChu" rows="3" maxlength="300" placeholder="VD: Đá vui vẻ, mang áo tối màu..."></textarea>
+        </div>
+        <div class="span-2" id="thong-bao-dang" aria-live="polite"></div>
+        <div class="span-2">
+          <button class="btn btn-primary btn-block" type="submit">Đăng kèo</button>
+        </div>
+      </div>
+    </form>
+  `;
+
+  const formDang = document.getElementById("form-dang");
+  ganViTri(formDang, () => [formDang.san.value.trim(), formDang.khuVuc.value].filter(Boolean).join(", "));
+
+  // ----- Ô "Sân": chọn từ danh bạ (mục Sân bóng) hoặc tự nhập -----
+  const chonSan = formDang.querySelector("#f-chon-san");
+  const oTenSan = formDang.querySelector("#o-ten-san");
+  const sanInfo = formDang.querySelector("#san-info");
+  const oViTri = formDang.querySelector(".vi-tri");
+  let dsSan = [];
+  let sanDaChon = null; // sân trong danh bạ đang được chọn (null = tự nhập)
+
+  function datViTri(x) {
+    formDang.linkBanDo.value = x?.linkBanDo || "";
+    formDang.linkBanDo.dispatchEvent(new Event("input")); // vẽ lại phần hiển thị
+    // Đặt toạ độ SAU khi xử lý link, để toạ độ của sân trong danh bạ không bị xoá
+    formDang.viDo.value = x?.viDo ?? "";
+    formDang.kinhDo.value = x?.kinhDo ?? "";
+  }
+
+  function khiChonSan() {
+    const v = chonSan.value;
+    sanDaChon = dsSan.find((x) => x.id === v) || null;
+    if (sanDaChon) {
+      const s = sanDaChon;
+      formDang.san.value = s.ten;
+      if (KHU_VUC.includes(s.khuVuc)) formDang.khuVuc.value = s.khuVuc;
+      if ((s.loaiSan || []).length && !s.loaiSan.includes(formDang.loaiSan.value)) formDang.loaiSan.value = s.loaiSan[0];
+      datViTri(s);
+      oTenSan.hidden = true;
+      oViTri.hidden = true; // vị trí lấy từ danh bạ, không cần nhập
+      const soGoi = (s.soDienThoai || "").replace(/[^\d+]/g, "");
+      sanInfo.hidden = false;
+      sanInfo.innerHTML = `
+        <div class="san-info-ten">${escapeHtml(s.ten)}</div>
+        <div class="match-place">${icon("pin")}${escapeHtml(s.diaChi || "Chưa có địa chỉ")}, ${escapeHtml(s.khuVuc)}</div>
+        <div class="chips">${(s.loaiSan || []).map((l) => `<span class="chip chip-pitch">${escapeHtml(tenLoaiSan(l))}</span>`).join("")}
+          ${linkChiDuong(s) ? `<span class="chip chip-gps">Có định vị</span>` : `<span class="chip">Chưa có định vị</span>`}</div>
+        <div class="btn-row">
+          ${nutChiDuongHtml(s, "Xem vị trí")}
+          ${soGoi ? `<a class="btn btn-outline btn-sm" href="tel:${escapeHtml(soGoi)}">${icon("phone")} Gọi sân đặt giờ</a>` : ""}
+        </div>`;
+    } else {
+      sanInfo.hidden = true;
+      const tuNhap = v === "__khac" || dsSan.length === 0;
+      oTenSan.hidden = !tuNhap;
+      oViTri.hidden = !tuNhap;
+      if (v === "__khac") { formDang.san.value = ""; datViTri(null); formDang.san.focus(); }
+    }
+  }
+
+  laySanBong().then((ds) => {
+    if (!document.body.contains(formDang)) return;
+    dsSan = ds;
+    if (!dsSan.length) {
+      // Danh bạ trống → nhập tay như cũ
+      formDang.querySelector("#chon-san-vung").hidden = true;
+      formDang.san.value = doi.sanQuen || "";
+      khiChonSan();
+      return;
+    }
+    // Nhóm sân theo khu vực cho dễ tìm
+    const theoKhu = {};
+    dsSan.forEach((x) => (theoKhu[x.khuVuc] = theoKhu[x.khuVuc] || []).push(x));
+    chonSan.innerHTML = `<option value="">Chọn sân...</option>` +
+      Object.keys(theoKhu).sort((a, b) => KHU_VUC.indexOf(a) - KHU_VUC.indexOf(b)).map((kv) => `
+        <optgroup label="${escapeHtml(kv)}">
+          ${theoKhu[kv].map((x) => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.ten)}${x.diaChi ? ` – ${escapeHtml(x.diaChi)}` : ""}</option>`).join("")}
+        </optgroup>`).join("") +
+      `<option value="__khac">Sân khác (tự nhập)</option>`;
+    chonSan.disabled = false;
+    // Chọn sẵn sân quen của đội nếu có trong danh bạ
+    const quen = dsSan.find((x) => x.ten.trim().toLowerCase() === (doi.sanQuen || "").trim().toLowerCase());
+    if (quen) chonSan.value = quen.id;
+    khiChonSan();
+  }).catch((err) => {
+    console.warn("Không tải được danh bạ sân:", err);
+    formDang.querySelector("#chon-san-vung").hidden = true;
+    formDang.san.value = doi.sanQuen || "";
+    khiChonSan();
+  });
+  chonSan.addEventListener("change", khiChonSan);
+
+  // Sửa ô nào thì xoá lỗi đỏ của ô đó ngay
+  const xoaLoiO = (e) => {
+    const f = e.target.closest(".field");
+    if (!f) return;
+    f.classList.remove("invalid");
+    const er = f.querySelector(".error");
+    if (er) er.textContent = "";
+  };
+  formDang.addEventListener("input", xoaLoiO);
+  formDang.addEventListener("change", xoaLoiO);
+
+  formDang.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const du = Object.fromEntries(new FormData(form));
+
+    // Kiểm tra dữ liệu, gom lỗi theo tên ô
+    const loi = {};
+    const bayGio = new Date();
+    const gioHienTai = `${String(bayGio.getHours()).padStart(2, "0")}:${String(bayGio.getMinutes()).padStart(2, "0")}`;
+    if (!du.ngay) loi.ngay = "Chọn ngày đá.";
+    else if (du.ngay < homNay()) loi.ngay = "Ngày đá không được ở quá khứ.";
+    if (!du.gio) loi.gio = "Chọn giờ bắt đầu.";
+    else if (du.ngay === homNay() && du.gio <= gioHienTai) loi.gio = "Giờ này hôm nay đã qua.";
+    if (!du.khuVuc) loi.khuVuc = "Chọn khu vực.";
+    const dangChonTuDanhBa = !formDang.querySelector("#chon-san-vung").hidden;
+    if (dangChonTuDanhBa && !chonSan.value) loi.chonSan = "Chọn một sân, hoặc chọn \"Sân khác (tự nhập)\".";
+    else if (!du.san.trim()) loi.san = "Nhập tên sân.";
+    if (!du.loaiSan) loi.loaiSan = "Chọn loại sân.";
+    if (!du.trinhDo) loi.trinhDo = "Chọn trình độ.";
+    const phi = Number(du.phi);
+    if (du.phi === "" || !Number.isInteger(phi) || phi < 0 || phi > 100000000)
+      loi.phi = "Nhập phí sân là số nguyên từ 0 đến 100.000.000.";
+    const viTri = docViTri(form);
+    if (viTri.loi) loi.linkBanDo = viTri.loi;
+
+    form.querySelectorAll(".field").forEach((f) => {
+      const o = f.querySelector("input, select, textarea");
+      const thongBao = loi[o.name] || "";
+      f.classList.toggle("invalid", !!thongBao);
+      const err = f.querySelector(".error");
+      if (err) err.textContent = thongBao;
+    });
+    if (Object.keys(loi).length > 0) {
+      form.querySelector(".invalid input, .invalid select").focus();
+      return;
+    }
+
+    const nut = form.querySelector("button[type=submit]");
+    nut.disabled = true;
+    nut.textContent = "Đang đăng...";
+    try {
+      const id = await dangKeo(nguoiDung.uid, doiCuaToi, {
+        ngay: du.ngay, gio: du.gio, khuVuc: du.khuVuc, san: du.san.trim(),
+        loaiSan: du.loaiSan, trinhDo: du.trinhDo,
+        phi, soDoiCan: Number(du.soDoiCan), ghiChu: du.ghiChu.trim(),
+        viDo: viTri.viDo, kinhDo: viTri.kinhDo, linkBanDo: viTri.linkBanDo,
+        sanId: sanDaChon ? sanDaChon.id : "",
+        diaChiSan: sanDaChon ? (sanDaChon.diaChi || "") : "",
+      });
+      vuaDangId = id; // để trang chi tiết báo "Đã đăng kèo!"
+      location.hash = `#keo-${id}`;
+    } catch (err) {
+      console.error(err);
+      document.getElementById("thong-bao-dang").innerHTML = loiHtml(err);
+      nut.disabled = false;
+      nut.textContent = "Đăng kèo";
+    }
+  });
+}
+
+// ---- Đội bóng của tôi + Kèo của tôi ----
+// Trang này có 3 trạng thái:
+//   1. Chưa đăng nhập        → form đăng nhập / đăng ký
+//   2. Đăng nhập, chưa có đội → form tạo hồ sơ đội
+//   3. Đã có đội              → hồ sơ đội + Kèo của tôi
+let tabDangChon = "da-dang";
+let cheDoDangNhap = "dang-nhap"; // hoặc "dang-ky"
+let dangSuaDoi = false;
+
+// Đổi mã lỗi của Firebase sang câu tiếng Việt dễ hiểu
+function loiTiengViet(err) {
+  const ma = (err && err.code) || "";
+  const bang = {
+    "auth/invalid-email": "Email không hợp lệ.",
+    "auth/missing-password": "Bạn chưa nhập mật khẩu.",
+    "auth/weak-password": "Mật khẩu cần ít nhất 6 ký tự.",
+    "auth/email-already-in-use": "Email này đã có tài khoản. Hãy chuyển sang Đăng nhập.",
+    "auth/invalid-credential": "Sai email hoặc mật khẩu.",
+    "auth/wrong-password": "Sai email hoặc mật khẩu.",
+    "auth/user-not-found": "Sai email hoặc mật khẩu.",
+    "auth/too-many-requests": "Thử sai quá nhiều lần. Đợi vài phút rồi thử lại.",
+    "auth/popup-closed-by-user": "Bạn đã đóng cửa sổ đăng nhập Google.",
+    "auth/popup-blocked": "Trình duyệt chặn cửa sổ đăng nhập. Hãy cho phép popup rồi thử lại.",
+    "auth/unauthorized-domain": "Tên miền này chưa được thêm vào Authorized domains trong Firebase.",
+    "auth/network-request-failed": "Mất kết nối mạng. Kiểm tra mạng rồi thử lại.",
+    "permission-denied": "Firestore từ chối truy cập. Bạn đã dán Security Rules chưa?",
+    "unavailable": "Không kết nối được tới máy chủ. Kiểm tra mạng rồi thử lại.",
+    "kss/khong-co-keo": "Kèo này không còn tồn tại.",
+    "kss/keo-cua-minh": "Đây là kèo của đội bạn.",
+    "kss/keo-da-dong": "Kèo này đã đóng (đã chốt hoặc đã huỷ). Tải lại trang để xem trạng thái mới.",
+    "kss/da-gui": "Đội bạn đã gửi yêu cầu cho kèo này rồi.",
+    "kss/chua-chot": "Kèo này chưa được chốt nên chưa thể hoàn thành.",
+    "kss/khong-phai-doi": "Chỉ hai đội trong trận mới đánh giá được.",
+    "kss/da-danh-gia": "Đội bạn đã đánh giá trận này rồi.",
+    "kss/yc-khong-con": "Yêu cầu này không còn chờ nữa (đội kia có thể đã rút). Tải lại trang.",
+    "failed-precondition": "Firestore cần tạo index (chỉ mục) cho phép đếm này. Việc này chỉ làm một lần.",
+  };
+  return bang[ma] || "Có lỗi xảy ra" + (ma ? ` (${ma})` : "") + ". Thử lại sau.";
+}
+
+function trangDoiCuaToi() {
+  if (!nguoiDung) return veFormDangNhap();
+  if (!doiCuaToi || dangSuaDoi) return veFormDoi();
+  veHoSoDoi();
+}
+
+// ---------- 1. Đăng nhập / Đăng ký ----------
+function veFormDangNhap() {
+  const laDangKy = cheDoDangNhap === "dang-ky";
+  app.innerHTML = `
+    <h1>${laDangKy ? "Tạo tài khoản" : "Đăng nhập"}</h1>
+    <p class="team-meta">Đăng nhập để tạo hồ sơ đội và đăng kèo. Mỗi tài khoản quản lý một đội.</p>
+    <div class="form-card">
+      <button class="btn btn-outline btn-block" id="nut-google" type="button">
+        <span aria-hidden="true" style="font-weight:800;color:#4285f4">G</span> Tiếp tục với Google
+      </button>
+      <div class="divider"><span>hoặc dùng email</span></div>
+      <form id="form-dang-nhap" novalidate>
+        <div class="form-grid">
+          <div class="field span-2">
+            <label for="dn-email">Email</label>
+            <input id="dn-email" name="email" type="email" autocomplete="email" required />
+          </div>
+          <div class="field span-2">
+            <label for="dn-mat-khau">Mật khẩu</label>
+            <input id="dn-mat-khau" name="matKhau" type="password" minlength="6"
+              autocomplete="${laDangKy ? "new-password" : "current-password"}" required />
+            ${laDangKy ? `<span class="hint">Ít nhất 6 ký tự.</span>` : ""}
+          </div>
+          <div class="span-2" id="thong-bao-dn" aria-live="polite"></div>
+          <div class="span-2">
+            <button class="btn btn-primary btn-block" type="submit">${laDangKy ? "Tạo tài khoản" : "Đăng nhập"}</button>
+          </div>
+        </div>
+      </form>
+      <div class="auth-links">
+        <button type="button" class="link-btn" id="doi-che-do">
+          ${laDangKy ? "Đã có tài khoản? Đăng nhập" : "Chưa có tài khoản? Đăng ký"}
+        </button>
+        ${laDangKy ? "" : `<button type="button" class="link-btn" id="quen-mk">Quên mật khẩu?</button>`}
+      </div>
+    </div>
+  `;
+
+  const thongBao = document.getElementById("thong-bao-dn");
+  const baoLoi = (msg) => (thongBao.innerHTML = `<div class="notice notice-warn">${escapeHtml(msg)}</div>`);
+  const baoOk = (msg) => (thongBao.innerHTML = `<div class="notice notice-ok">${escapeHtml(msg)}</div>`);
+
+  document.getElementById("doi-che-do").addEventListener("click", () => {
+    cheDoDangNhap = laDangKy ? "dang-nhap" : "dang-ky";
+    veFormDangNhap();
+  });
+
+  const nutGoogle = document.getElementById("nut-google");
+  nutGoogle.addEventListener("click", async () => {
+    nutGoogle.disabled = true;
+    try { await dangNhapGoogle(); } // thành công → theoDoiDangNhap tự vẽ lại trang
+    catch (err) { baoLoi(loiTiengViet(err)); nutGoogle.disabled = false; }
+  });
+
+  const nutQuen = document.getElementById("quen-mk");
+  if (nutQuen) {
+    nutQuen.addEventListener("click", async () => {
+      const email = document.getElementById("dn-email").value.trim();
+      if (!email) return baoLoi("Nhập email ở ô trên rồi bấm lại \"Quên mật khẩu?\".");
+      try {
+        await guiEmailDatLaiMatKhau(email);
+        baoOk("Nếu email này có tài khoản, Firebase đã gửi thư đặt lại mật khẩu. Kiểm tra cả mục Spam.");
+      } catch (err) { baoLoi(loiTiengViet(err)); }
+    });
+  }
+
+  document.getElementById("form-dang-nhap").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = e.target.email.value.trim();
+    const matKhau = e.target.matKhau.value;
+    if (!email || !matKhau) return baoLoi("Nhập đủ email và mật khẩu.");
+    const nut = e.target.querySelector("button[type=submit]");
+    nut.disabled = true;
+    nut.textContent = "Đang xử lý...";
+    try {
+      if (laDangKy) await dangKyEmail(email, matKhau);
+      else await dangNhapEmail(email, matKhau);
+    } catch (err) {
+      baoLoi(loiTiengViet(err));
+      nut.disabled = false;
+      nut.textContent = laDangKy ? "Tạo tài khoản" : "Đăng nhập";
+    }
+  });
+}
+
+// ---------- 2. Tạo / sửa hồ sơ đội ----------
+async function veFormDoi() {
+  const d = doiCuaToi || { ten: "", khuVuc: "", sanQuen: "", loaiSan: [], trinhDo: "", doiTruong: nguoiDung.ten || "" };
+  const laMoi = !doiCuaToi;
+  app.innerHTML = `
+    <h1>${laMoi ? "Tạo hồ sơ đội bóng" : "Sửa hồ sơ đội"}</h1>
+    <p class="team-meta">Đang đăng nhập: ${escapeHtml(nguoiDung.email || "")}</p>
+    <form class="form-card" id="form-doi" novalidate>
+      <div class="form-grid">
+        <div class="field span-2">
+          <label for="d-ten">Tên đội *</label>
+          <input id="d-ten" name="ten" type="text" maxlength="50" value="${escapeHtml(d.ten)}" placeholder="VD: FC Bến Ninh Kiều" required />
+          <span class="error"></span>
+        </div>
+        <div class="field">
+          <label for="d-khu-vuc">Khu vực *</label>
+          <select id="d-khu-vuc" name="khuVuc" required>${optionsHtml(KHU_VUC, d.khuVuc, "Chọn khu vực")}</select>
+          <span class="error"></span>
+        </div>
+        <div class="field">
+          <label for="d-san">Sân thường dùng *</label>
+          <input id="d-san" name="sanQuen" type="text" maxlength="80" value="${escapeHtml(d.sanQuen)}" required />
+          <span class="error"></span>
+        </div>
+        <fieldset class="field span-2 checks" id="nhom-loai-san">
+          <legend>Loại sân đội hay đá * <span class="hint">(chọn một hoặc nhiều)</span></legend>
+          <div class="check-row">
+            ${LOAI_SAN.map((s) => `
+              <label class="check"><input type="checkbox" name="loaiSan" value="${s.id}" ${d.loaiSan.includes(s.id) ? "checked" : ""} /> ${s.ten}</label>`).join("")}
+          </div>
+          <span class="error"></span>
+        </fieldset>
+        <div class="field">
+          <label for="d-trinh-do">Trình độ đội *</label>
+          <select id="d-trinh-do" name="trinhDo" required>${optionsHtml(TRINH_DO, d.trinhDo, "Chọn trình độ")}</select>
+          <span class="error"></span>
+        </div>
+        <div class="field">
+          <label for="d-doi-truong">Tên người liên hệ *</label>
+          <input id="d-doi-truong" name="doiTruong" type="text" maxlength="40" value="${escapeHtml(d.doiTruong)}" placeholder="VD: Anh Tuấn" required />
+          <span class="error"></span>
+        </div>
+        <div class="field span-2">
+          <label for="d-sdt">Số điện thoại / Zalo *</label>
+          <input id="d-sdt" name="soDienThoai" type="tel" inputmode="tel" maxlength="15" placeholder="VD: 0901234567" required />
+          <span class="hint">🔒 Chỉ đội đã chốt kèo với bạn mới thấy số này.</span>
+          <span class="error"></span>
+        </div>
+        <div class="span-2" id="thong-bao-doi" aria-live="polite"></div>
+        <div class="span-2 btn-row">
+          ${laMoi ? "" : `<button class="btn btn-outline" type="button" id="huy-sua">Huỷ</button>`}
+          <button class="btn btn-primary" type="submit" style="flex:1">${laMoi ? "Tạo đội" : "Lưu thay đổi"}</button>
+        </div>
+      </div>
+    </form>
+    ${laMoi ? `<p style="margin-top:14px"><button class="link-btn" id="nut-dang-xuat">Đăng xuất</button></p>` : ""}
+  `;
+
+  const nutHuy = document.getElementById("huy-sua");
+  if (nutHuy) nutHuy.addEventListener("click", () => { dangSuaDoi = false; trangDoiCuaToi(); });
+  const nutDx = document.getElementById("nut-dang-xuat");
+  if (nutDx) nutDx.addEventListener("click", () => dangXuat());
+
+  const form = document.getElementById("form-doi");
+  const thongBao = document.getElementById("thong-bao-doi");
+
+  // Số điện thoại nằm ở chỗ riêng tư nên phải đọc riêng
+  if (!laMoi) {
+    try { form.soDienThoai.value = await layLienHeDoi(nguoiDung.uid); }
+    catch (err) { thongBao.innerHTML = `<div class="notice notice-warn">${escapeHtml(loiTiengViet(err))}</div>`; }
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const du = {
+      ten: form.ten.value.trim(),
+      khuVuc: form.khuVuc.value,
+      sanQuen: form.sanQuen.value.trim(),
+      loaiSan: [...form.querySelectorAll("input[name=loaiSan]:checked")].map((c) => c.value),
+      trinhDo: form.trinhDo.value,
+      doiTruong: form.doiTruong.value.trim(),
+    };
+    const sdt = form.soDienThoai.value.replace(/[\s.\-]/g, "");
+
+    const loi = {};
+    if (du.ten.length < 2) loi.ten = "Tên đội cần ít nhất 2 ký tự.";
+    if (!du.khuVuc) loi.khuVuc = "Chọn khu vực.";
+    if (!du.sanQuen) loi.sanQuen = "Nhập sân thường dùng.";
+    if (du.loaiSan.length === 0) loi.loaiSan = "Chọn ít nhất một loại sân.";
+    if (!du.trinhDo) loi.trinhDo = "Chọn trình độ.";
+    if (!du.doiTruong) loi.doiTruong = "Nhập tên người liên hệ.";
+    if (!/^(\+84|0)\d{9,10}$/.test(sdt)) loi.soDienThoai = "Số điện thoại chưa đúng (VD: 0901234567).";
+
+    form.querySelectorAll(".field").forEach((f) => {
+      const o = f.querySelector("input, select");
+      const msg = loi[o.name] || "";
+      f.classList.toggle("invalid", !!msg);
+      f.querySelector(".error").textContent = msg;
+    });
+    if (Object.keys(loi).length) return;
+
+    const nut = form.querySelector("button[type=submit]");
+    nut.disabled = true;
+    nut.textContent = "Đang lưu...";
+    try {
+      await luuDoi(nguoiDung.uid, du, sdt, laMoi);
+      doiCuaToi = await layDoi(nguoiDung.uid); // đọc lại từ máy chủ để chắc chắn đã lưu
+      dangSuaDoi = false;
+      capNhatMenuTaiKhoan();
+      trangDoiCuaToi();
+    } catch (err) {
+      thongBao.innerHTML = `<div class="notice notice-warn">${escapeHtml(loiTiengViet(err))}</div>`;
+      nut.disabled = false;
+      nut.textContent = laMoi ? "Tạo đội" : "Lưu thay đổi";
+    }
+  });
+}
+
+// ---------- 3. Hồ sơ đội + Trận đấu + Kèo của tôi ----------
+async function veHoSoDoi() {
+  const hash = location.hash;
+  const doi = doiCuaToi;
+
+  app.innerHTML = `
+    <h1>Đội bóng của tôi</h1>
+    <div class="team-card">
+      <div class="team-avatar">${escapeHtml(doi.ten[0].toUpperCase())}</div>
+      <div style="flex:1">
+        <h2 style="font-size:1.15rem;margin:0">${escapeHtml(doi.ten)}</h2>
+        <div class="team-meta">📍 ${escapeHtml(doi.khuVuc)} · ${escapeHtml(doi.sanQuen)}</div>
+        <div class="team-meta">${doi.loaiSan.map(tenLoaiSan).join(", ")} · ${escapeHtml(tenTrinhDo(doi.trinhDo))}</div>
+        <div class="team-meta">👤 ${escapeHtml(doi.doiTruong)}</div>
+      </div>
+    </div>
+    <div class="btn-row" style="margin-top:10px">
+      <button class="btn btn-outline" id="sua-doi">✏️ Sửa hồ sơ</button>
+      <button class="btn btn-outline" id="nut-dang-xuat">Đăng xuất</button>
+    </div>
+    <p class="team-meta">✅ Hồ sơ đội đã lưu trên Firebase · ${escapeHtml(nguoiDung.email || "")}</p>
+    <div id="noi-dung-doi">${dangTai()}</div>
+  `;
+  document.getElementById("sua-doi").addEventListener("click", () => { dangSuaDoi = true; trangDoiCuaToi(); });
+  document.getElementById("nut-dang-xuat").addEventListener("click", () => dangXuat());
+
+  let tatCa, keoDaGui, danhGiaNhan;
+  try {
+    // Kèo đội mình đăng/được chốt + kèo đã gửi yêu cầu + đánh giá nhận được
+    const [cuaDoi, yeuCau, dgNhan] = await Promise.all([
+      layKeoCuaDoi(nguoiDung.uid), layYeuCauDaGui(nguoiDung.uid), layDanhGiaNhanDuoc(nguoiDung.uid),
+    ]);
+    tatCa = cuaDoi;
+    danhGiaNhan = dgNhan.sort((a, b) => (b.taoLuc?.seconds || 0) - (a.taoLuc?.seconds || 0));
+    keoDaGui = (await Promise.all(yeuCau.map(async (y) => {
+      const k = await layKeo(y.keoId);
+      return k ? { ...k, ycTrangThai: y.trangThai } : null;
+    }))).filter(Boolean);
+  } catch (err) {
+    console.error(err);
+    if (vanOTrang(hash)) document.getElementById("noi-dung-doi").innerHTML = loiHtml(err);
+    return;
+  }
+  if (!vanOTrang(hash)) return;
+
+  const toi = idDoiToi();
+  const daChot = (k) => (k.trangThai === "da-chot" || k.trangThai === "da-da") && laKeoCuaToi(k);
+
+  // Trận sắp tới: đã chốt, từ hôm nay trở đi, chưa hoàn thành
+  const sapToi = sapXepTheoGio(tatCa.filter((k) => daChot(k) && k.trangThai === "da-chot" && k.ngay >= homNay()));
+  // Trận đã đá: đã hoàn thành, hoặc đã chốt mà qua ngày
+  const daDa = sapXepTheoGio(tatCa.filter((k) => daChot(k) && !sapToi.includes(k))).reverse();
+  const canDanhGia = daDa.filter(canToiDanhGia).length + sapToi.filter(canToiDanhGia).length;
+  const diem = tinhDiem(danhGiaNhan);
+
+  // Kèo đang xử lý (chưa thành trận)
+  const nhom = {
+    "da-dang": {
+      ten: "Kèo đã đăng",
+      ds: sapXepTheoGio(tatCa.filter((k) => k.doiDang === toi && keoConMo(k))),
+      rong: `Bạn chưa có kèo nào đang mở. <a href="#dang-keo">Đăng kèo</a>`,
+    },
+    "da-gui": {
+      ten: "Yêu cầu đã gửi",
+      ds: sapXepTheoGio(keoDaGui.filter((k) => keoConMo(k) && k.ycTrangThai === "cho")),
+      rong: `Bạn chưa gửi yêu cầu nào đang chờ. <a href="#tim-keo">Tìm kèo</a>`,
+    },
+    "khong-thanh": {
+      ten: "Đã huỷ / không thành",
+      ds: sapXepTheoGio([...tatCa, ...keoDaGui.filter((k) => !tatCa.some((x) => x.id === k.id))]
+        .filter((k) => !daChot(k) && (!keoConMo(k) || k.ycTrangThai === "tu-choi"))).reverse(),
+      rong: "Không có kèo nào bị huỷ hay không thành.",
+    },
+  };
+  if (!nhom[tabDangChon]) tabDangChon = "da-dang";
+
+  document.getElementById("noi-dung-doi").innerHTML = `
+    <div class="team-stats">
+      <div><b>${sapToi.length}</b><span>Trận sắp tới</span></div>
+      <div><b>${daDa.length}</b><span>Trận đã đá</span></div>
+      <div><b>${diem ? `⭐ ${diem.tb.toFixed(1)}` : "–"}</b><span>${diem ? `${diem.so} đánh giá` : "Chưa có đánh giá"}</span></div>
+    </div>
+    ${canDanhGia ? `<div class="notice notice-warn">✍️ Bạn có ${canDanhGia} trận chưa bấm Hoàn thành & đánh giá. Mở trận (có nhãn ✍️) để đánh giá.</div>` : ""}
+
+    <section class="section">
+      <div class="section-head"><h2>📅 Trận sắp tới (${sapToi.length})</h2></div>
+      ${danhSachHtml(sapToi, `Chưa có trận nào được chốt. <a href="#tim-keo">Tìm kèo</a> hoặc <a href="#dang-keo">đăng kèo</a>.`)}
+    </section>
+
+    <section class="section">
+      <div class="section-head"><h2>🏁 Trận đã đá (${daDa.length})</h2></div>
+      ${danhSachHtml(daDa, "Đội bạn chưa đá trận nào qua Kèo Sân.")}
+    </section>
+
+    <section class="section">
+      <div class="section-head"><h2>💬 Đánh giá đội bạn nhận được</h2></div>
+      ${danhGiaNhan.length === 0
+        ? `<div class="empty">Chưa có đánh giá. Sau mỗi trận, đội đối thủ sẽ chấm lối chơi của đội bạn.</div>`
+        : `${diemHtml(diem)}<div class="reviews">${danhGiaNhan.slice(0, 10).map((dg) =>
+            theDanhGiaHtml(dg, `<b>${escapeHtml(dg.tuDoiTen)}</b> · ${escapeHtml(thoiGianTruoc(dg.taoLuc))}`)).join("")}</div>`}
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Kèo đang xử lý</h2>
+        <a href="#dang-keo">➕ Đăng kèo</a>
+      </div>
+      <div id="keo-cua-toi"></div>
+    </section>`;
+
+  function veTab() {
+    document.getElementById("keo-cua-toi").innerHTML = `
+      <div class="tabs" role="tablist">
+        ${Object.entries(nhom).map(([id, n]) => `
+          <button class="tab ${id === tabDangChon ? "active" : ""}" data-tab="${id}" role="tab" aria-selected="${id === tabDangChon}">
+            ${n.ten}<span class="count">${n.ds.length}</span>
+          </button>`).join("")}
+      </div>
+      ${danhSachHtml(nhom[tabDangChon].ds, nhom[tabDangChon].rong)}`;
+    document.querySelectorAll("#keo-cua-toi .tab").forEach((nut) => {
+      nut.addEventListener("click", () => { tabDangChon = nut.dataset.tab; veTab(); });
+    });
+  }
+  veTab();
+}
+
+// -------------------------------------------------------------
+// VỊ TRÍ SÂN (GPS / link Google Maps) — dùng chung cho Đăng kèo và Danh bạ sân
+// -------------------------------------------------------------
+
+// Chỉ nhận link của Google Maps, để không ai chèn link lừa đảo vào kèo
+const MAU_LINK_BAN_DO = /^https:\/\/(www\.google\.com\/maps|maps\.google\.com|maps\.app\.goo\.gl|goo\.gl\/maps)\S*$/;
+
+// Tìm toạ độ trong link Google Maps hoặc chuỗi "10.03, 105.78"
+function timToaDo(chuoi) {
+  const mau = [
+    /@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/,
+    /[?&](?:q|query|destination|ll)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/,
+    /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/,
+    /^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/,
+  ];
+  for (const m of mau) {
+    const kq = chuoi.match(m);
+    if (kq) {
+      const viDo = Number(kq[1]), kinhDo = Number(kq[2]);
+      if (Math.abs(viDo) <= 90 && Math.abs(kinhDo) <= 180) return { viDo, kinhDo };
+    }
+  }
+  return null;
+}
+
+// Link mở Google Maps chỉ đường tới sân (null nếu không có vị trí)
+function linkChiDuong(x) {
+  if (typeof x.viDo === "number" && typeof x.kinhDo === "number")
+    return `https://www.google.com/maps/dir/?api=1&destination=${x.viDo},${x.kinhDo}`;
+  if (x.linkBanDo && MAU_LINK_BAN_DO.test(x.linkBanDo)) return x.linkBanDo;
+  return null;
+}
+
+function nutChiDuongHtml(x, chu) {
+  const link = linkChiDuong(x);
+  if (!link) return "";
+  return `<a class="btn btn-map" href="${escapeHtml(link)}" target="_blank" rel="noopener">${icon("pin")} ${chu || "Chỉ đường tới sân"}</a>`;
+}
+
+// Ô nhập vị trí trong form
+function oViTriHtml(gt) {
+  gt = gt || {};
+  return `
+    <fieldset class="field span-2 vi-tri">
+      <legend>Vị trí sân trên bản đồ <span class="hint">(không bắt buộc, giúp đội bạn tới đúng sân)</span></legend>
+      <div class="vi-tri-steps">
+        <button type="button" class="btn btn-map" data-tim-maps>${icon("search")} <span data-chu-tim>Tìm sân trên Google Maps</span></button>
+        <button type="button" class="btn btn-outline" data-dan-link>${icon("paste")} Dán link vừa sao chép</button>
+      </div>
+      <div class="vi-tri-huong-dan" data-huong-dan hidden>
+        Google Maps đã mở. Bấm vào đúng sân → <b>Chia sẻ</b> → <b>Sao chép đường liên kết</b>, rồi quay lại đây bấm <b>Dán link vừa sao chép</b>.
+      </div>
+      <div class="vi-tri-row">
+        <input type="url" name="linkBanDo" inputmode="url" maxlength="500" autocomplete="off"
+          placeholder="Link Google Maps của sân" value="${escapeHtml(gt.linkBanDo || "")}" />
+        <button type="button" class="btn btn-outline" data-lay-gps>${icon("gps")} Lấy vị trí hiện tại</button>
+      </div>
+      <input type="hidden" name="viDo" value="${gt.viDo ?? ""}" />
+      <input type="hidden" name="kinhDo" value="${gt.kinhDo ?? ""}" />
+      <div class="vi-tri-kq" data-kq aria-live="polite"></div>
+      <span class="hint">Đang đứng ở sân? Bấm "Lấy vị trí hiện tại" là nhanh nhất.</span>
+      <span class="error"></span>
+    </fieldset>`;
+}
+
+// Lấy link Google Maps nằm trong 1 đoạn chữ (Google hay chép kèm tên sân phía trước)
+function tachLinkBanDo(chu) {
+  const tim = String(chu || "").match(/https:\/\/(?:www\.google\.com\/maps|maps\.google\.com|maps\.app\.goo\.gl|goo\.gl\/maps)\S*/);
+  return tim ? tim[0] : null;
+}
+
+// Gắn xử lý cho ô vị trí trong 1 form.
+// layTuKhoa(): trả về chữ để tìm trên Google Maps (tên sân + khu vực)
+function ganViTri(form, layTuKhoa) {
+  const o = form.querySelector(".vi-tri");
+  if (!o) return;
+  const viDo = o.querySelector("[name=viDo]");
+  const kinhDo = o.querySelector("[name=kinhDo]");
+  const link = o.querySelector("[name=linkBanDo]");
+  const kq = o.querySelector("[data-kq]");
+  const nutGps = o.querySelector("[data-lay-gps]");
+  const nutTim = o.querySelector("[data-tim-maps]");
+  const nutDan = o.querySelector("[data-dan-link]");
+  const huongDan = o.querySelector("[data-huong-dan]");
+  const tuKhoa = () => (layTuKhoa ? layTuKhoa() : "").trim();
+
+  // Chữ trên nút tìm đổi theo tên sân đang nhập
+  function capNhatNutTim() {
+    const t = tuKhoa();
+    o.querySelector("[data-chu-tim]").textContent = t
+      ? `Tìm "${t.length > 28 ? t.slice(0, 28) + "…" : t}" trên Google Maps`
+      : "Tìm sân trên Google Maps";
+  }
+  form.addEventListener("input", (e) => { if (e.target !== link) capNhatNutTim(); });
+  form.addEventListener("change", capNhatNutTim);
+  capNhatNutTim();
+
+  nutTim.addEventListener("click", () => {
+    const t = tuKhoa();
+    if (!t) return ve("Nhập tên sân trước, rồi bấm tìm.");
+    const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(t + ", Cần Thơ")}`;
+    window.open(url, "_blank", "noopener");
+    huongDan.hidden = false;
+  });
+
+  nutDan.addEventListener("click", async () => {
+    let chu = "";
+    try {
+      chu = await navigator.clipboard.readText();
+    } catch (e) {
+      return ve("Trình duyệt không cho đọc bộ nhớ tạm. Hãy nhấn giữ vào ô link bên dưới và chọn Dán.");
+    }
+    const lk = tachLinkBanDo(chu);
+    if (!lk) return ve("Bộ nhớ tạm chưa có link Google Maps. Trong Google Maps, bấm Chia sẻ → Sao chép đường liên kết rồi thử lại.");
+    link.value = lk;
+    link.dispatchEvent(new Event("input"));
+    huongDan.hidden = true;
+  });
+
+  function ve(thongBaoLoi) {
+    const coToaDo = viDo.value !== "" && kinhDo.value !== "";
+    const x = { viDo: coToaDo ? Number(viDo.value) : null, kinhDo: coToaDo ? Number(kinhDo.value) : null, linkBanDo: link.value.trim() };
+    const lk = linkChiDuong(x);
+    if (thongBaoLoi) { kq.innerHTML = `<span class="vi-tri-loi">${escapeHtml(thongBaoLoi)}</span>`; return; }
+    if (!lk) { kq.innerHTML = ""; return; }
+    kq.innerHTML = `
+      <span class="vi-tri-ok">${icon("pin")} ${coToaDo ? `Đã có toạ độ ${x.viDo.toFixed(5)}, ${x.kinhDo.toFixed(5)}` : "Đã có link bản đồ"}</span>
+      <a href="${escapeHtml(lk)}" target="_blank" rel="noopener">Xem thử</a>
+      <button type="button" class="link-btn" data-xoa-vi-tri>Xoá vị trí</button>`;
+    kq.querySelector("[data-xoa-vi-tri]").addEventListener("click", () => {
+      viDo.value = ""; kinhDo.value = ""; link.value = ""; ve();
+    });
+  }
+
+  nutGps.addEventListener("click", () => {
+    if (!navigator.geolocation) return ve("Trình duyệt này không hỗ trợ lấy vị trí. Hãy dán link Google Maps.");
+    nutGps.disabled = true;
+    kq.innerHTML = `<span class="team-meta">Đang lấy vị trí... (trình duyệt có thể hỏi bạn cho phép)</span>`;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        viDo.value = pos.coords.latitude.toFixed(6);
+        kinhDo.value = pos.coords.longitude.toFixed(6);
+        nutGps.disabled = false;
+        ve();
+      },
+      (err) => {
+        nutGps.disabled = false;
+        ve(err.code === 1
+          ? "Bạn đã chặn quyền vị trí. Hãy cho phép trong cài đặt trình duyệt, hoặc dán link Google Maps."
+          : "Không lấy được vị trí. Thử lại ở chỗ thoáng, hoặc dán link Google Maps.");
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  });
+
+  link.addEventListener("input", () => {
+    const lk = tachLinkBanDo(link.value);
+    if (lk && lk !== link.value.trim()) link.value = lk; // dán cả "Tên sân + link" → giữ lại link
+    const toaDo = timToaDo(link.value);
+    if (toaDo) { viDo.value = toaDo.viDo; kinhDo.value = toaDo.kinhDo; }
+    else if (link.value.trim()) { viDo.value = ""; kinhDo.value = ""; } // link mới không có toạ độ → bỏ toạ độ cũ
+    if (link.value.trim()) huongDan.hidden = true;
+    ve();
+  });
+
+  ve();
+}
+
+// Đọc vị trí từ form → { viDo, kinhDo, linkBanDo } hoặc { loi }
+function docViTri(form) {
+  const v = form.querySelector("[name=viDo]").value;
+  const k = form.querySelector("[name=kinhDo]").value;
+  const linkBanDo = form.querySelector("[name=linkBanDo]").value.trim();
+  if (linkBanDo && !MAU_LINK_BAN_DO.test(linkBanDo))
+    return { loi: "Chỉ nhận link Google Maps (bắt đầu bằng https://maps.app.goo.gl/ hoặc https://www.google.com/maps)." };
+  return {
+    viDo: v !== "" ? Number(v) : null,
+    kinhDo: k !== "" ? Number(k) : null,
+    linkBanDo,
+  };
+}
+
+// -------------------------------------------------------------
+// DANH BẠ SÂN BÓNG — ai cũng xem; admin thêm / sửa / xoá
+// -------------------------------------------------------------
+const locSan = { khuVuc: "", tim: "" };
+
+async function trangSanBong() {
+  const hash = location.hash;
+  app.innerHTML = `
+    <div class="admin-head">
+      <h1>Sân bóng Cần Thơ</h1>
+      ${laAdminToi ? `<button class="btn btn-primary" id="them-san">+ Thêm sân</button>` : ""}
+    </div>
+    <p class="team-meta" style="margin-top:-6px">Số điện thoại đặt sân và vị trí các sân trong khu vực. Gọi trực tiếp cho sân để đặt giờ.</p>
+    <div id="form-san-vung"></div>
+    <form class="filters filters-2" id="loc-san" onsubmit="return false" autocomplete="off">
+      <div class="field">
+        <label for="ls-khu-vuc">Khu vực</label>
+        <select id="ls-khu-vuc" name="khuVuc">${optionsHtml(KHU_VUC, locSan.khuVuc, "Tất cả")}</select>
+      </div>
+      <div class="field">
+        <label for="ls-tim">Tìm theo tên</label>
+        <input id="ls-tim" name="tim" type="search" placeholder="VD: Hùng Vương" value="${escapeHtml(locSan.tim)}" />
+      </div>
+    </form>
+    <div id="ds-san">${dangTai()}</div>`;
+
+  let dsSan = [];
+  function veDs() {
+    const tim = locSan.tim.trim().toLowerCase();
+    const ds = dsSan.filter((s) =>
+      (!locSan.khuVuc || s.khuVuc === locSan.khuVuc) &&
+      (!tim || s.ten.toLowerCase().includes(tim) || (s.diaChi || "").toLowerCase().includes(tim)));
+    const vung = document.getElementById("ds-san");
+    if (dsSan.length === 0) {
+      vung.innerHTML = `<div class="empty">Chưa có sân nào trong danh bạ.${laAdminToi ? " Bấm <b>+ Thêm sân</b> để bắt đầu." : " Admin sẽ cập nhật sớm."}</div>`;
+      return;
+    }
+    vung.innerHTML = ds.length === 0
+      ? `<div class="empty">Không có sân khớp bộ lọc.</div>`
+      : `<div class="grid">${ds.map(theSanHtml).join("")}</div>`;
+    if (laAdminToi) {
+      vung.querySelectorAll("[data-sua-san]").forEach((n) => n.addEventListener("click", () =>
+        moFormSan(dsSan.find((s) => s.id === n.dataset.suaSan))));
+      vung.querySelectorAll("[data-xoa-san]").forEach((n) => n.addEventListener("click", () => hoiXoaSan(n)));
+    }
+  }
+
+  function theSanHtml(s) {
+    const soGoi = (s.soDienThoai || "").replace(/[^\d+]/g, "");
+    return `
+      <article class="pitch-card">
+        <div class="pitch-head">
+          <h3>${escapeHtml(s.ten)}</h3>
+          <span class="chip">${escapeHtml(s.khuVuc)}</span>
+        </div>
+        ${s.diaChi ? `<div class="match-place">${icon("pin")}${escapeHtml(s.diaChi)}</div>` : ""}
+        <div class="chips">${(s.loaiSan || []).map((l) => `<span class="chip chip-pitch">${escapeHtml(tenLoaiSan(l))}</span>`).join("")}</div>
+        ${s.ghiChu ? `<p class="pitch-note">${escapeHtml(s.ghiChu)}</p>` : ""}
+        <div class="btn-row pitch-actions">
+          <a class="btn btn-cone" href="tel:${escapeHtml(soGoi)}">${icon("phone")} ${escapeHtml(s.soDienThoai)}</a>
+          ${nutChiDuongHtml(s, "Chỉ đường")}
+        </div>
+        ${laAdminToi ? `
+          <div class="btn-row admin-row" data-vung-xoa>
+            <button class="link-btn" data-sua-san="${escapeHtml(s.id)}">Sửa</button>
+            <button class="link-btn danger" data-xoa-san="${escapeHtml(s.id)}" data-ten="${escapeHtml(s.ten)}">Xoá</button>
+          </div>` : ""}
+      </article>`;
+  }
+
+  function hoiXoaSan(nut) {
+    const vung = nut.closest("[data-vung-xoa]");
+    vung.innerHTML = `
+      <span class="team-meta" style="flex-basis:100%">Xoá "${escapeHtml(nut.dataset.ten)}" khỏi danh bạ? Không khôi phục được.</span>
+      <button class="btn btn-outline" data-khong>Không</button>
+      <button class="btn btn-danger" data-co>Xoá sân</button>`;
+    vung.querySelector("[data-khong]").addEventListener("click", veDs);
+    const co = vung.querySelector("[data-co]");
+    co.addEventListener("click", async () => {
+      co.disabled = true;
+      try { await xoaSan(nut.dataset.xoaSan); await taiLai(); }
+      catch (err) { vung.innerHTML = loiHtml(err); }
+    });
+  }
+
+  // Form thêm / sửa sân (chỉ admin)
+  function moFormSan(s) {
+    const laMoi = !s;
+    s = s || { ten: "", khuVuc: "", diaChi: "", soDienThoai: "", loaiSan: [], ghiChu: "" };
+    const vung = document.getElementById("form-san-vung");
+    vung.innerHTML = `
+      <form class="form-card" id="form-san" novalidate style="margin-bottom:16px">
+        <h2 style="margin-bottom:12px">${laMoi ? "Thêm sân" : "Sửa sân"}</h2>
+        <div class="form-grid">
+          <div class="field span-2">
+            <label for="s-ten">Tên sân *</label>
+            <input id="s-ten" name="ten" maxlength="80" value="${escapeHtml(s.ten)}" required />
+            <span class="error"></span>
+          </div>
+          <div class="field">
+            <label for="s-khu-vuc">Khu vực *</label>
+            <select id="s-khu-vuc" name="khuVuc">${optionsHtml(KHU_VUC, s.khuVuc, "Chọn khu vực")}</select>
+            <span class="error"></span>
+          </div>
+          <div class="field">
+            <label for="s-sdt">Số điện thoại đặt sân *</label>
+            <input id="s-sdt" name="soDienThoai" type="tel" inputmode="tel" maxlength="15" value="${escapeHtml(s.soDienThoai)}" placeholder="VD: 0292 3xxx xxx" />
+            <span class="error"></span>
+          </div>
+          <div class="field span-2">
+            <label for="s-dia-chi">Địa chỉ</label>
+            <input id="s-dia-chi" name="diaChi" maxlength="150" value="${escapeHtml(s.diaChi)}" />
+            <span class="error"></span>
+          </div>
+          <fieldset class="field span-2">
+            <legend>Loại sân có ở đây *</legend>
+            <div class="check-row">
+              ${LOAI_SAN.map((l) => `<label class="check"><input type="checkbox" name="loaiSan" value="${l.id}" ${(s.loaiSan || []).includes(l.id) ? "checked" : ""} /> ${l.ten}</label>`).join("")}
+            </div>
+            <span class="error"></span>
+          </fieldset>
+          <div class="field span-2">
+            <label for="s-ghi-chu">Ghi chú</label>
+            <input id="s-ghi-chu" name="ghiChu" maxlength="200" value="${escapeHtml(s.ghiChu)}" placeholder="VD: Mở cửa 5h–23h, có bãi giữ xe" />
+            <span class="error"></span>
+          </div>
+          ${oViTriHtml(s)}
+          <div class="span-2" id="thong-bao-san" aria-live="polite"></div>
+          <div class="span-2 btn-row">
+            <button type="button" class="btn btn-outline" id="huy-san">Huỷ</button>
+            <button type="submit" class="btn btn-primary" style="flex:1">${laMoi ? "Thêm vào danh bạ" : "Lưu thay đổi"}</button>
+          </div>
+        </div>
+      </form>`;
+    const form = document.getElementById("form-san");
+    ganViTri(form, () => [form.ten.value.trim(), form.diaChi.value.trim() || form.khuVuc.value].filter(Boolean).join(", "));
+    form.querySelector("#huy-san").addEventListener("click", () => (vung.innerHTML = ""));
+    form.ten.focus();
+    vung.scrollIntoView({ behavior: "smooth", block: "start" });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const du = {
+        ten: form.ten.value.trim(),
+        khuVuc: form.khuVuc.value,
+        soDienThoai: form.soDienThoai.value.trim(),
+        diaChi: form.diaChi.value.trim(),
+        ghiChu: form.ghiChu.value.trim(),
+        loaiSan: [...form.querySelectorAll("input[name=loaiSan]:checked")].map((c) => c.value),
+      };
+      const vt = docViTri(form);
+      const loi = {};
+      if (du.ten.length < 2) loi.ten = "Nhập tên sân.";
+      if (!du.khuVuc) loi.khuVuc = "Chọn khu vực.";
+      if (!/^(\+84|0)\d{8,10}$/.test(du.soDienThoai.replace(/[\s.\-]/g, ""))) loi.soDienThoai = "Số điện thoại chưa đúng.";
+      if (du.loaiSan.length === 0) loi.loaiSan = "Chọn ít nhất một loại sân.";
+      if (vt.loi) loi.linkBanDo = vt.loi;
+      hienLoiForm(form, loi);
+      if (Object.keys(loi).length) return;
+
+      const nut = form.querySelector("button[type=submit]");
+      nut.disabled = true;
+      nut.textContent = "Đang lưu...";
+      try {
+        await luuSan(laMoi ? null : s.id, { ...du, ...vt }, nguoiDung.uid);
+        vung.innerHTML = `<div class="notice notice-ok">Đã ${laMoi ? "thêm" : "lưu"} sân "${escapeHtml(du.ten)}".</div>`;
+        await taiLai();
+      } catch (err) {
+        console.error(err);
+        document.getElementById("thong-bao-san").innerHTML = loiHtml(err);
+        nut.disabled = false;
+        nut.textContent = laMoi ? "Thêm vào danh bạ" : "Lưu thay đổi";
+      }
+    });
+  }
+
+  async function taiLai() {
+    try {
+      dsSan = await laySanBong();
+      if (vanOTrang(hash)) veDs();
+    } catch (err) {
+      console.error(err);
+      if (vanOTrang(hash)) document.getElementById("ds-san").innerHTML = loiHtml(err);
+    }
+  }
+
+  document.getElementById("loc-san").addEventListener("input", (e) => {
+    locSan[e.target.name] = e.target.value;
+    veDs();
+  });
+  const nutThem = document.getElementById("them-san");
+  if (nutThem) nutThem.addEventListener("click", () => moFormSan(null));
+  await taiLai();
+}
+
+// Hiện lỗi dưới từng ô của form (dùng chung)
+function hienLoiForm(form, loi) {
+  form.querySelectorAll(".field").forEach((f) => {
+    const o = f.querySelector("input:not([type=hidden]), select, textarea");
+    if (!o) return;
+    const msg = loi[o.name] || "";
+    f.classList.toggle("invalid", !!msg);
+    const err = f.querySelector(".error");
+    if (err) err.textContent = msg;
+  });
+}
+
+// ---- Quản trị (Admin) ----
+// Chỉ hiện với tài khoản admin. Nhưng thứ bảo vệ số liệu thật sự là
+// Security Rules: người không phải admin có mở #admin cũng bị Firestore từ chối.
+function chuoiNgay(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// "2026-12-01" → "T3, 01/12" (nhãn ngắn cho biểu đồ)
+function nhanNgayNgan(chuoi) {
+  const [y, m, d] = chuoi.split("-").map(Number);
+  const thu = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][new Date(y, m - 1, d).getDay()];
+  return `${thu}, ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
+}
+
+async function trangAdmin() {
+  if (!nguoiDung || !laAdminToi) {
+    app.innerHTML = `
+      <h1>Quản trị</h1>
+      <div class="empty">Trang này chỉ dành cho tài khoản admin.
+        ${!nguoiDung ? `<p><a class="btn btn-primary" href="#doi-cua-toi">Đăng nhập</a></p>` : ""}</div>`;
+    return;
+  }
+
+  // 7 ngày gần nhất, tính theo giờ của máy bạn
+  const homNayD = new Date();
+  const dauNgay = new Date(homNayD.getFullYear(), homNayD.getMonth(), homNayD.getDate());
+  const cacNgay = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(dauNgay);
+    d.setDate(d.getDate() - i);
+    cacNgay.push(chuoiNgay(d));
+  }
+
+  app.innerHTML = `
+    <div class="admin-head">
+      <h1>Quản trị</h1>
+      <button class="btn btn-outline" id="tai-lai">↻ Làm mới</button>
+    </div>
+    <div id="admin-body"><div class="empty">Đang đếm số liệu...</div></div>`;
+  document.getElementById("tai-lai").addEventListener("click", () => trangAdmin());
+
+  let tk;
+  try {
+    tk = await layThongKe(cacNgay, dauNgay);
+  } catch (err) {
+    console.error(err);
+    if (location.hash !== "#admin") return;
+    document.getElementById("admin-body").innerHTML =
+      `<p>Không lấy được số liệu:</p>${loiHtml(err)}`;
+    return;
+  }
+  if (location.hash !== "#admin") return; // người dùng đã chuyển trang trong lúc chờ
+
+  const maxNgay = Math.max(1, ...tk.truyCapTheoNgay.map((x) => x.so));
+  const gioCapNhat = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+
+  document.getElementById("admin-body").innerHTML = `
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-label">Lượt truy cập hôm nay</div>
+        <div class="stat-value">${tk.truyCapHomNay.toLocaleString("vi-VN")}</div>
+        <div class="stat-sub">Tổng từ trước tới nay: ${tk.tongTruyCap.toLocaleString("vi-VN")}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Đội bóng đã đăng ký</div>
+        <div class="stat-value">${tk.tongDoi.toLocaleString("vi-VN")}</div>
+        <div class="stat-sub">Mới hôm nay: +${tk.doiMoi}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Trận đã chốt hôm nay</div>
+        <div class="stat-value">${tk.matchHomNay}</div>
+        <div class="stat-sub">Kèo được chấp nhận từ 00:00</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Kèo đang tìm đối thủ</div>
+        <div class="stat-value">${tk.dangTim}</div>
+        <div class="stat-sub">Đang chờ xác nhận: ${tk.choXacNhan} · chỉ tính kèo chưa qua ngày</div>
+      </div>
+    </div>
+
+    <section class="panel">
+      <h2>Lượt truy cập 7 ngày qua</h2>
+      <div class="bars" role="table" aria-label="Lượt truy cập theo ngày">
+        ${tk.truyCapTheoNgay.map((x, i) => `
+          <div class="bar-row ${i === 6 ? "today" : ""}" role="row" title="${escapeHtml(dinhDangNgay(x.ngay))}: ${x.so} lượt">
+            <span class="d" role="cell">${i === 6 ? "Hôm nay" : nhanNgayNgan(x.ngay)}</span>
+            <div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:${(x.so / maxNgay) * 100}%"></div></div>
+            <span class="v" role="cell">${x.so}</span>
+          </div>`).join("")}
+      </div>
+    </section>
+    <p class="team-meta">Cập nhật lúc ${gioCapNhat}. Mỗi trình duyệt được tính tối đa 1 lượt / ngày (theo phiên mở web).</p>
+  `;
+}
+
+// -------------------------------------------------------------
+// 5. BỘ ĐIỀU HƯỚNG (router)
+// -------------------------------------------------------------
+let vuaDangId = null; // id kèo vừa đăng (để báo "Đã đăng kèo!" một lần)
+
+function dieuHuong() {
+  const ten = location.hash.slice(1); // "#keo-k1" → "keo-k1"
+  let trang = "home";
+
+  if (ten === "tim-keo") { trang = "tim-keo"; trangTimKeo(); }
+  else if (ten === "dang-keo") { trang = "dang-keo"; trangDangKeo(); }
+  else if (ten === "doi-cua-toi") { trang = "doi-cua-toi"; trangDoiCuaToi(); }
+  else if (ten === "admin") { trang = "admin"; trangAdmin(); }
+  else if (ten === "san-bong") { trang = "san-bong"; trangSanBong(); }
+  else if (ten.startsWith("keo-")) {
+    trang = "keo";
+    const id = decodeURIComponent(ten.slice(4));
+    trangChiTiet(id, id === vuaDangId ? "da-dang" : null);
+    vuaDangId = null;
+  }
+  else trangChu();
+
+  // Tô đậm mục menu đang mở (chi tiết kèo thì tô "Tìm kèo")
+  const mucMenu = trang === "keo" ? "tim-keo" : trang;
+  document.querySelectorAll("[data-nav]").forEach((a) =>
+    a.classList.toggle("active", a.dataset.nav === mucMenu));
+
+  window.scrollTo(0, 0);
+}
+
+// -------------------------------------------------------------
+// 6. KHỞI ĐỘNG
+// Chờ Firebase cho biết đã đăng nhập hay chưa, rồi mới vẽ trang.
+// -------------------------------------------------------------
+app.innerHTML = `<div class="empty">Đang tải...</div>`;
+let daKhoiDong = false;
+
+theoDoiDangNhap(async (user) => {
+  nguoiDung = user;
+  doiCuaToi = null;
+  laAdminToi = false;
+  dangSuaDoi = false;
+  if (!daKhoiDong) demLuotTruyCap(!!user);
+  if (user) {
+    try {
+      [doiCuaToi, laAdminToi] = await Promise.all([layDoi(user.uid), laAdmin(user.uid)]);
+    } catch (err) {
+      console.error(err);
+      app.innerHTML = `<div class="notice notice-warn">Không đọc được hồ sơ đội: ${escapeHtml(loiTiengViet(err))}</div>`;
+      return;
+    }
+  }
+  capNhatMenuTaiKhoan();
+  dieuHuong();
+  if (!daKhoiDong) {
+    daKhoiDong = true;
+    window.addEventListener("hashchange", dieuHuong);
+  }
+});
+
+// Ghi 1 lượt truy cập, tối đa 1 lần / phiên trình duyệt / ngày.
+// Lỗi (mất mạng, rules chưa dán...) thì bỏ qua, không làm hỏng trang.
+function demLuotTruyCap(daDangNhap) {
+  const ngay = homNay();
+  const khoa = "keosan_da_dem_" + ngay;
+  try {
+    if (sessionStorage.getItem(khoa)) return;
+    sessionStorage.setItem(khoa, "1");
+  } catch (e) { /* trình duyệt chặn sessionStorage → vẫn đếm */ }
+  ghiLuotTruyCap(ngay, daDangNhap).catch((err) => console.warn("Không ghi được lượt truy cập:", err));
+}
+
+// Đổi chữ ở mục menu cuối: "Đăng nhập" hoặc tên đội; hiện mục Quản trị nếu là admin
+function capNhatMenuTaiKhoan() {
+  document.querySelectorAll("[data-nav=admin]").forEach((a) => (a.hidden = !laAdminToi));
+  const nhan = !nguoiDung ? "Đăng nhập" : doiCuaToi ? doiCuaToi.ten : "Tạo đội";
+  document.querySelectorAll("[data-nav=doi-cua-toi] .nav-label").forEach((el) => (el.textContent = nhan));
+}
+

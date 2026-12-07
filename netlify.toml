@@ -1,0 +1,6 @@
+# Cấu hình Netlify cho Kèo Sân
+# Web là trang tĩnh (HTML/CSS/JS), không cần bước build.
+# Netlify chỉ đưa thư mục "public" lên mạng, nên các file cấu hình
+# (firestore.rules, workflow...) không bị đăng công khai.
+[build]
+  publish = "public"
