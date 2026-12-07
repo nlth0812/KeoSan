@@ -1,29 +1,30 @@
-# Tự động đưa Firestore Rules + Indexes lên Firebase
-# mỗi khi file rules / indexes trên nhánh main thay đổi.
-# Cũng có thể bấm chạy tay: tab Actions → "Deploy Firestore rules" → Run workflow.
-name: Deploy Firestore rules
+# Tự động đưa Kèo Sân lên Firebase mỗi khi nhánh main có thay đổi:
+#   - Web (thư mục public) → Firebase Hosting (keosan-9eab6.web.app)
+#   - firestore.rules + firestore.indexes.json → Firestore
+# Chạy tay: tab Actions → "Deploy Kèo Sân lên Firebase" → Run workflow.
+name: Deploy Kèo Sân lên Firebase
 
 on:
   push:
     branches: [main]
-    paths:
-      - "firestore.rules"
-      - "firestore.indexes.json"
-      - "firebase.json"
-      - ".github/workflows/deploy-firebase.yml"
   workflow_dispatch:
+
+# Nếu đẩy code 2 lần liên tiếp, chỉ chạy bản mới nhất
+concurrency:
+  group: deploy-firebase
+  cancel-in-progress: true
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - name: Lấy code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Cài Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Ghi khoá service account ra file tạm
         env:
@@ -35,10 +36,10 @@ jobs:
           fi
           printf '%s' "$SA_JSON" > "$RUNNER_TEMP/sa.json"
 
-      - name: Deploy rules + indexes lên Firebase
+      - name: Deploy web + rules + indexes lên Firebase
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
-        run: npx --yes firebase-tools deploy --only firestore --project keosan-9eab6 --non-interactive
+        run: npx --yes firebase-tools deploy --only hosting,firestore --project keosan-9eab6 --non-interactive
 
       - name: Xoá file khoá tạm
         if: always()
