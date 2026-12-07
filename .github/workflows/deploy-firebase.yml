@@ -1,0 +1,45 @@
+# Tự động đưa Firestore Rules + Indexes lên Firebase
+# mỗi khi file rules / indexes trên nhánh main thay đổi.
+# Cũng có thể bấm chạy tay: tab Actions → "Deploy Firestore rules" → Run workflow.
+name: Deploy Firestore rules
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "firestore.rules"
+      - "firestore.indexes.json"
+      - "firebase.json"
+      - ".github/workflows/deploy-firebase.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Lấy code
+        uses: actions/checkout@v4
+
+      - name: Cài Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Ghi khoá service account ra file tạm
+        env:
+          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SA_JSON" ]; then
+            echo "::error::Chưa có secret FIREBASE_SERVICE_ACCOUNT trong Settings → Secrets and variables → Actions"
+            exit 1
+          fi
+          printf '%s' "$SA_JSON" > "$RUNNER_TEMP/sa.json"
+
+      - name: Deploy rules + indexes lên Firebase
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+        run: npx --yes firebase-tools deploy --only firestore --project keosan-9eab6 --non-interactive
+
+      - name: Xoá file khoá tạm
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"
