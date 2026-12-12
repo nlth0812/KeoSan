@@ -330,6 +330,54 @@ service cloud.firestore {
     }
 
 
+    // dongDoi/{id}: kèo TÌM ĐỒNG ĐỘI (rủ nhau đá luyện tập).
+    // Ai cũng xem được. Đăng nhập mới tạo được kèo và bấm "Tôi đá được".
+    // Phiếu bấm lưu ngay trên document (map votes, key = uid):
+    // chỉ được thêm/sửa/XÓA phiếu của chính mình, không đụng phiếu người khác.
+    match /dongDoi/{id} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && dongDoiHopLe(request.resource.data);
+      allow update: if request.auth != null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes'])
+        && phieuHopLe();
+      allow delete: if request.auth != null
+        && (resource.data.chuDao == request.auth.uid || laAdmin());
+    }
+
+    function dongDoiHopLe(d) {
+      return d.keys().hasOnly(['chuDao', 'tenChuDao', 'ngay', 'gio', 'choO',
+            'canBaoNhieu', 'moTa', 'votes', 'taoLuc'])
+        && d.chuDao == request.auth.uid
+        && d.tenChuDao is string && d.tenChuDao.size() >= 1 && d.tenChuDao.size() <= 50
+        && d.ngay is string && d.ngay.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.gio is string && d.gio.matches('^[0-9]{2}:[0-9]{2}$')
+        && d.choO is string && d.choO.size() >= 1 && d.choO.size() <= 80
+        && d.canBaoNhieu is int && d.canBaoNhieu >= 0 && d.canBaoNhieu <= 30
+        && d.moTa is string && d.moTa.size() >= 1 && d.moTa.size() <= 300
+        && d.votes.keys().size() == 0
+        && d.taoLuc == request.time;
+    }
+
+    // Chỉ cho phép BỎ đúng phiếu của mình, hoặc BẦM/SỬA đúng phiếu của mình
+    // (đúng 1 phiếu thêm vào); phiếu của người khác phải giữ nguyên hoàn toàn.
+    function phieuHopLe() {
+      let cu = resource.data.get('votes', {});
+      let moi = request.resource.data.votes;
+      let coPhieuCu = request.auth.uid in cu.keys();
+      let coPhieuMoi = request.auth.uid in moi.keys();
+      return (cu.keys().hasAll(moi.keys())                    // BỎ phiếu
+          && !coPhieuMoi
+          && moi.keys().size() == cu.keys().size() - 1)
+        || (moi.keys().hasAll(cu.keys())                      // BẦM / SỬA phiếu
+          && coPhieuMoi
+          && ((coPhieuCu && moi.keys().size() == cu.keys().size())
+              || (!coPhieuCu && moi.keys().size() == cu.keys().size() + 1))
+          && moi[request.auth.uid].ten is string
+          && moi[request.auth.uid].ten.size() >= 1
+          && moi[request.auth.uid].ten.size() <= 50);
+    }
+
     // teams/{uid}: hồ sơ công khai của đội
     match /teams/{uid} {
       // Ai đã đăng nhập cũng xem được hồ sơ đội (để biết đối thủ là ai)

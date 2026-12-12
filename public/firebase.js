@@ -90,6 +90,68 @@ export function ghiLuotTruyCap(ngay, daDangNhap) {
   });
 }
 
+// ---------- Tìm đồng đội ----------
+// dongDoi/{id}: kèo luyện tập — rủ mọi người đá cùng.
+//   { chuDao, tenChuDao, ngay, gio, choO, canBaoNhieu, moTa,
+//     votes: { [uid]: { ten, luc } }, taoLuc }
+// Mỗi tài khoản bấm "Tôi đá được" tối đa 1 phiếu (key = uid), bỏ được bất cứ lúc nào.
+// Phiếu lưu ngay trên document nên xem danh sách KHÔNG tốn thêm lượt đọc Firestore.
+
+export async function taoDongDoi(t, tenNguoiTao) {
+  const ref = await addDoc(collection(db, "dongDoi"), {
+    chuDao: auth.currentUser.uid,
+    tenChuDao: tenNguoiTao,
+    ngay: t.ngay,
+    gio: t.gio,
+    choO: t.choO,
+    canBaoNhieu: t.canBaoNhieu, // số người cần (0 = không ghi rõ)
+    moTa: t.moTa,
+    votes: {},
+    taoLuc: serverTimestamp(),
+  });
+  return ref.id;
+}
+
+// Các kèo từ ngày trở đi (tối đa 100), sắp theo ngày
+export async function layDongDoiSapToi(tuNgay) {
+  const q = query(collection(db, "dongDoi"),
+    where("ngay", ">=", tuNgay), orderBy("ngay"), limit(100));
+  return (await getDocs(q)).docs.map((snap) => {
+    const d = snap.data();
+    return { id: snap.id, ...d, votes: d.votes || {} };
+  });
+}
+
+// Bấm "Tôi đá được". Dùng transaction để 2 người bấm cùng lúc
+// không làm mất phiếu của nhau.
+export async function binhChonDongDoi(id, ten) {
+  await runTransaction(db, async (tx) => {
+    const ref = doc(db, "dongDoi", id);
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("Kèo này vừa bị xóa.");
+    const votes = snap.data().votes || {};
+    votes[auth.currentUser.uid] = { ten, luc: serverTimestamp() };
+    tx.update(ref, { votes });
+  });
+}
+
+// Bỏ phiếu của mình
+export async function boBinhChonDongDoi(id) {
+  await runTransaction(db, async (tx) => {
+    const ref = doc(db, "dongDoi", id);
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return;
+    const votes = snap.data().votes || {};
+    delete votes[auth.currentUser.uid];
+    tx.update(ref, { votes });
+  });
+}
+
+// Chủ kèo (hoặc admin) xóa kèo luyện tập
+export async function xoaDongDoi(id) {
+  await deleteDoc(doc(db, "dongDoi", id));
+}
+
 // ---------- Admin ----------
 // Một tài khoản là admin khi có document admins/{uid}.
 // Document này chỉ tạo được bằng tay trong Firebase Console (rules chặn ghi từ web).

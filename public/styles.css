@@ -375,3 +375,14 @@ fieldset.field legend { font-weight: 600; font-size: .88rem; padding: 0; margin-
 .san-info-ten { font: 700 1.3rem/1.1 var(--display); }
 .btn-sm { min-height: 42px; padding: 8px 14px; font-size: .9rem; }
 .field select:disabled { color: var(--muted); background: var(--bg); }
+
+/* ---------- Tìm đồng đội ---------- */
+.page-sub { color: var(--muted); margin: 2px 0 14px; font-size: .95rem; }
+.dd-head { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; }
+.dd-head .mc-time { flex: 0 0 auto; }
+.dd-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+.dd-mota { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.dd-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
+.dd-count { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chip-vote { background: var(--cone-bg); color: var(--cone-dark); }
+.dd-voters { margin-top: 4px; }

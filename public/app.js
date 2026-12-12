@@ -6,6 +6,7 @@
 //    #tim-keo      → Tìm kèo
 //    #keo-k1       → Chi tiết kèo có id k1
 //    #dang-keo     → Đăng kèo
+//    #tim-dong-doi → Tìm đồng đội (kèo luyện tập, bấm "Tôi đá được")
 //    #doi-cua-toi  → Đội bóng của tôi + Kèo của tôi
 // =============================================================
 
@@ -18,6 +19,7 @@ import {
   guiYeuCau, rutYeuCau, layYeuCauCuaToi, layYeuCauCuaKeo, layYeuCauDaGui,
   chapNhanYeuCau, tuChoiYeuCau,
   hoanThanhTran, layDanhGiaNhanDuoc, layDanhGia,
+  taoDongDoi, layDongDoiSapToi, binhChonDongDoi, boBinhChonDongDoi, xoaDongDoi,
 } from "./firebase.js";
 
 const app = document.getElementById("app");
@@ -1817,6 +1819,182 @@ async function trangAdmin() {
 }
 
 // -------------------------------------------------------------
+// 4b. TÌM ĐỒNG ĐỘI — kèo luyện tập, ai rảnh bấm "Tôi đá được"
+// -------------------------------------------------------------
+let moFormDongDoi = false; // form tạo kèo luyện tập đang mở hay không
+
+// Tên hiển thị khi bấm đá: tên đội → tên trên tài khoản → email
+function tenGoiToi() {
+  if (doiCuaToi && doiCuaToi.ten) return doiCuaToi.ten;
+  if (nguoiDung && nguoiDung.ten) return nguoiDung.ten;
+  return nguoiDung && nguoiDung.email ? nguoiDung.email.split("@")[0] : "Người chơi";
+}
+
+async function trangTimDongDoi() {
+  const hash = "#tim-dong-doi";
+  app.innerHTML = `
+    <h1>Tìm đồng đội</h1>
+    <p class="page-sub">Rủ nhau đá luyện tập: tạo kèo, ai rảnh bấm "Tôi đá được", chủ kèo xem ai tham gia.</p>
+    <div class="btn-row" id="dd-hanh-dong"></div>
+    <div id="dd-form"></div>
+    <div id="dd-danh-sach">${dangTai("Đang tải...")}</div>`;
+
+  veNutDongDoi();
+
+  try {
+    const ds = (await layDongDoiSapToi(homNay())).sort((a, b) =>
+      (a.ngay + a.gio).localeCompare(b.ngay + b.gio));
+    if (!vanOTrang(hash)) return;
+    veDanhSachDongDoi(ds);
+  } catch (err) {
+    console.error(err);
+    if (!vanOTrang(hash)) return;
+    document.getElementById("dd-danh-sach").innerHTML = loiHtml(err);
+  }
+}
+
+// Nút trên cùng: tạo kèo (đã đăng nhập) hoặc mời đăng nhập
+function veNutDongDoi() {
+  const o = document.getElementById("dd-hanh-dong");
+  if (!o) return;
+  if (!nguoiDung) {
+    o.innerHTML = `<a class="btn btn-primary" href="#doi-cua-toi">Đăng nhập để tạo kèo &amp; bấm đá</a>`;
+    return;
+  }
+  o.innerHTML = `<button class="btn btn-primary" id="dd-nut-form">${moFormDongDoi ? "✕ Đóng form" : "⚽ Tạo kèo luyện tập"}</button>`;
+  document.getElementById("dd-nut-form").addEventListener("click", () => {
+    moFormDongDoi = !moFormDongDoi;
+    veNutDongDoi();
+  });
+}
+
+function veFormDongDoi() {
+  const o = document.getElementById("dd-form");
+  if (!o) return;
+  if (!moFormDongDoi || !nguoiDung) { o.innerHTML = ""; return; }
+  o.innerHTML = `
+    <form class="form-card" id="dd-form-el" style="margin-top:14px;">
+      <div class="form-grid">
+        <div class="field">
+          <label for="dd-ngay">Ngày đá *</label>
+          <input id="dd-ngay" name="ngay" type="date" min="${homNay()}" value="${homNay()}" required />
+        </div>
+        <div class="field">
+          <label for="dd-gio">Giờ đá *</label>
+          <input id="dd-gio" name="gio" type="time" required />
+        </div>
+        <div class="field">
+          <label for="dd-cho">Địa điểm (sân / khu vực) *</label>
+          <input id="dd-cho" name="choO" maxlength="80" placeholder="VD: Sân Đề Thám, Ninh Kiều" required />
+        </div>
+        <div class="field">
+          <label for="dd-can">Cần bao nhiêu người?</label>
+          <input id="dd-can" name="canBaoNhieu" type="number" min="0" max="30" value="0" />
+          <span class="hint">Để 0 nếu không ghi rõ</span>
+        </div>
+        <div class="field span-2">
+          <label for="dd-mota">Nội dung *</label>
+          <textarea id="dd-mota" name="moTa" maxlength="300" rows="3"
+            placeholder="VD: Cần thêm 3–4 người đá tập thế lực thứ 7, ai rảnh tham gia nhé!" required></textarea>
+        </div>
+        <div class="span-2 btn-row">
+          <button type="submit" class="btn btn-cone">Đăng kèo luyện tập</button>
+        </div>
+      </div>
+    </form>`;
+  document.getElementById("dd-form-el").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const nut = f.querySelector("button[type=submit]");
+    nut.disabled = true;
+    try {
+      await taoDongDoi({
+        ngay: f.ngay.value,
+        gio: f.gio.value,
+        choO: f.choO.value.trim(),
+        canBaoNhieu: Math.max(0, Math.min(30, Number(f.canBaoNhieu.value) || 0)),
+        moTa: f.moTa.value.trim(),
+      }, tenGoiToi());
+      moFormDongDoi = false;
+      trangTimDongDoi(); // vẽ lại cả trang, danh sách sẽ có kèo mới
+    } catch (err) {
+      console.error(err);
+      f.insertAdjacentHTML("afterbegin", loiHtml(err));
+      nut.disabled = false;
+    }
+  });
+}
+
+function theDongDoiHtml(d) {
+  const cacPhieu = Object.entries(d.votes || {}); // [uid, {ten, luc}]
+  const daBam = !!nguoiDung && nguoiDung.uid in (d.votes || {});
+  const laChu = !!nguoiDung && d.chuDao === nguoiDung.uid;
+  const can = d.canBaoNhieu > 0
+    ? `<span class="chip chip-req">Cần ~${d.canBaoNhieu} người</span>` : "";
+  return `
+    <article class="match-card">
+      <div class="dd-head">
+        <div class="mc-time"><b>${escapeHtml(d.gio)}</b><span>${escapeHtml(nhanNgay(d.ngay))}</span></div>
+        <div class="dd-body">
+          <div class="chips">${can}</div>
+          <p class="dd-mota">${escapeHtml(d.moTa)}</p>
+          <p class="match-place">📍 ${escapeHtml(d.choO)} · Chủ kèo: <b>${escapeHtml(d.tenChuDao)}</b></p>
+          <div class="dd-actions">
+            ${nguoiDung
+              ? `<button class="btn btn-sm ${daBam ? "btn-outline" : "btn-cone"}"
+                   data-vote="${escapeHtml(d.id)}" data-dabam="${daBam ? 1 : 0}">${daBam ? "✓ Đã bấm đá — bỏ?" : "Tôi đá được!"}</button>`
+              : `<a class="btn btn-sm btn-ghost" href="#doi-cua-toi">Đăng nhập để bấm đá</a>`}
+            <span class="dd-count">${cacPhieu.length} người${d.canBaoNhieu > 0 ? ` / cần ~${d.canBaoNhieu}` : ""}</span>
+            ${laChu || laAdminToi
+              ? `<button class="btn btn-sm btn-danger" data-xoa="${escapeHtml(d.id)}">Xóa</button>` : ""}
+          </div>
+          ${cacPhieu.length
+            ? `<div class="chips dd-voters">${cacPhieu
+                .map(([, v]) => `<span class="chip chip-vote">⚽ ${escapeHtml(v.ten)}</span>`).join("")}</div>`
+            : ""}
+        </div>
+      </div>
+    </article>`;
+}
+
+function veDanhSachDongDoi(ds) {
+  const o = document.getElementById("dd-danh-sach");
+  if (!o) return;
+  o.innerHTML = ds.length
+    ? `<div class="grid">${ds.map(theDongDoiHtml).join("")}</div>`
+    : `<div class="empty">Chưa có kèo luyện tập nào. Hãy là người tạo kèo đầu tiên!</div>`;
+
+  // Một listener duy nhất cho mọi nút trong danh sách
+  o.onclick = async (e) => {
+    const nut = e.target.closest("[data-vote]");
+    if (nut) {
+      nut.disabled = true;
+      try {
+        if (nut.dataset.dabam === "1") await boBinhChonDongDoi(nut.dataset.vote);
+        else await binhChonDongDoi(nut.dataset.vote, tenGoiToi());
+        trangTimDongDoi(); // vẽ lại để thấy phiếu mới
+      } catch (err) {
+        console.error(err);
+        nut.disabled = false;
+        alert("Không bấm được: " + loiTiengViet(err));
+      }
+      return;
+    }
+    const xoa = e.target.closest("[data-xoa]");
+    if (xoa) {
+      if (!confirm("Xóa kèo luyện tập này?")) return;
+      try {
+        await xoaDongDoi(xoa.dataset.xoa);
+        trangTimDongDoi();
+      } catch (err) {
+        console.error(err);
+        alert("Không xóa được: " + loiTiengViet(err));
+      }
+    }
+  };
+}
+
+// -------------------------------------------------------------
 // 5. BỘ ĐIỀU HƯỚNG (router)
 // -------------------------------------------------------------
 let vuaDangId = null; // id kèo vừa đăng (để báo "Đã đăng kèo!" một lần)
@@ -1827,6 +2005,7 @@ function dieuHuong() {
 
   if (ten === "tim-keo") { trang = "tim-keo"; trangTimKeo(); }
   else if (ten === "dang-keo") { trang = "dang-keo"; trangDangKeo(); }
+  else if (ten === "tim-dong-doi") { trang = "tim-dong-doi"; trangTimDongDoi(); }
   else if (ten === "doi-cua-toi") { trang = "doi-cua-toi"; trangDoiCuaToi(); }
   else if (ten === "admin") { trang = "admin"; trangAdmin(); }
   else if (ten === "san-bong") { trang = "san-bong"; trangSanBong(); }
