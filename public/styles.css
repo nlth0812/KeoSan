@@ -379,6 +379,9 @@ fieldset.field legend { font-weight: 600; font-size: .88rem; padding: 0; margin-
 
 /* ---------- Tìm đồng đội ---------- */
 .page-sub { color: var(--muted); margin: 2px 0 14px; font-size: .95rem; }
+/* Thẻ đồng đội bọc .dd-head (flex) bên trong .match-card (grid 84px + 1fr):
+   nếu không tắt grid thì cả .dd-head rơi vào cột 84px, chữ bị ép dọc từng ký tự. */
+.match-card:has(> .dd-head) { display: block; }
 .dd-head { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; }
 .dd-head .mc-time { flex: 0 0 auto; }
 .dd-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
