@@ -515,3 +515,93 @@ export async function doiThuTu(loai, id, indexMoi) {
   }
   await luuCaiDat(data);
 }
+
+// ---------- Thành viên đội (teamRequests) ----------
+// Yêu cầu gia nhập đội: { targetUid, requestUid, doiTen, trangThai, taoLuc, loiNhan }
+// targetUid = uid đội trưởng, requestUid = uid người gửi yêu cầu
+
+export async function guiYeuCauThanhVien(teamId, requestUid, loiNhan) {
+  const reqRef = doc(db, "teamRequests", `${teamId}_${requestUid}`);
+  await setDoc(reqRef, {
+    targetUid: teamId,
+    requestUid,
+    trangThai: "cho",
+    loiNhan: loiNhan || "",
+    taoLuc: serverTimestamp(),
+  });
+}
+
+export async function rutYeuCauThanhVien(teamId, requestUid) {
+  await deleteDoc(doc(db, "teamRequests", `${teamId}_${requestUid}`));
+}
+
+export async function layYeuCauCuaToi(teamId, requestUid) {
+  const snap = await getDoc(doc(db, "teamRequests", `${teamId}_${requestUid}`));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+export async function layYeuCauDoi(teamId) {
+  const q = query(collection(db, "teamRequests"), where("targetUid", "==", teamId), where("trangThai", "==", "cho"));
+  return (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+export async function chapNhanThanhVien(teamId, requestUid) {
+  const teamRef = doc(db, "teams", teamId);
+  const reqRef = doc(db, "teamRequests", `${teamId}_${requestUid}`);
+  await runTransaction(db, async (tx) => {
+    const teamSnap = await tx.get(teamRef);
+    const reqSnap = await tx.get(reqRef);
+    if (!teamSnap.exists() || !reqSnap.exists()) throw { code: "kss/khong-co-du-lieu" };
+    const team = teamSnap.data();
+    const members = team.members || [];
+    if (!members.some((m) => m.uid === requestUid)) {
+      // Đọc tên hiển thị từ đội của người yêu cầu
+      const doiSnap = await tx.get(doc(db, "teams", requestUid));
+      const doiTen = doiSnap.exists() ? doiSnap.data().ten : "Thành viên";
+      members.push({ uid: requestUid, tenHienThi: doiTen, lucVao: serverTimestamp() });
+      tx.update(teamRef, { members });
+    }
+    tx.update(reqRef, { trangThai: "chap-nhan" });
+  });
+}
+
+export async function tuChoiThanhVien(teamId, requestUid) {
+  await updateDoc(doc(db, "teamRequests", `${teamId}_${requestUid}`), { trangThai: "tu-choi" });
+}
+
+export async function xoaThanhVien(teamId, uid) {
+  const teamRef = doc(db, "teams", teamId);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(teamRef);
+    if (!snap.exists()) return;
+    const members = (snap.data().members || []).filter((m) => m.uid !== uid);
+    tx.update(teamRef, { members });
+  });
+}
+
+export async function doiTenThanhVien(teamId, uid, tenMoi) {
+  const teamRef = doc(db, "teams", teamId);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(teamRef);
+    if (!snap.exists()) return;
+    const members = snap.data().members || [];
+    const m = members.find((x) => x.uid === uid);
+    if (m) m.tenHienThi = tenMoi;
+    tx.update(teamRef, { members });
+  });
+}
+
+// Lấy danh sách đội mình là thành viên (không phải đội trưởng)
+export async function layDoiDaThamGia(uid) {
+  // Tìm trong teams: members chứa uid
+  const snap = await getDocs(collection(db, "teams"));
+  const keQua = [];
+  for (const d of snap.docs) {
+    const data = d.data();
+    const members = data.members || [];
+    if (d.id !== uid && members.some((m) => m.uid === uid)) {
+      keQua.push({ id: d.id, ...data });
+    }
+  }
+  return keQua;
+}

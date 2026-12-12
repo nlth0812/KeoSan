@@ -21,6 +21,8 @@ import {
   hoanThanhTran, layDanhGiaNhanDuoc, layDanhGia,
   taoDongDoi, layDongDoiSapToi, binhChonDongDoi, boBinhChonDongDoi, xoaDongDoi,
   layCaiDat, luuCaiDat, themDanhMuc, xoaDanhMuc, suaDanhMuc, doiThuTu,
+  guiYeuCauThanhVien, rutYeuCauThanhVien, layYeuCauCuaToi as layYeuCauThanhVienCuaToi,
+  layYeuCauDoi, chapNhanThanhVien, tuChoiThanhVien, xoaThanhVien, doiTenThanhVien, layDoiDaThamGia,
 } from "./firebase.js";
 
 const app = document.getElementById("app");
@@ -443,6 +445,11 @@ async function trangChiTiet(id, thongBao) {
     hanhDongHtml = `<div class="notice notice-warn">Kèo này đã bị huỷ.</div>`;
   } else if (daQuaNgay && (k.trangThai === "dang-tim" || k.trangThai === "cho-xac-nhan")) {
     hanhDongHtml = `<div class="notice notice-info">Kèo đã qua ngày mà chưa chốt được đối thủ.</div>`;
+  } else if (nguoiDung && doiCuaToi && !laKeoCuaToi(k)) {
+    // Thành viên khác: có thể xin vào đội đã đăng kèo
+    hanhDongHtml = `
+      <button class="btn btn-outline btn-block" id="xin-vao-doi">👋 Xin vào đội ${escapeHtml(k.doiTen)}</button>
+      <p class="team-meta" style="margin-top:6px">Bạn muốn là thành viên của đội này? Gửi yêu cầu, đội trưởng sẽ duyệt.</p>`;
   }
 
   const thongBaoHtml = {
@@ -481,6 +488,20 @@ async function trangChiTiet(id, thongBao) {
       ${hanhDongHtml}
     </article>
   `;
+
+  // ----- Xin vào đội -----
+  const nutXinVaoDoi = document.getElementById("xin-vao-doi");
+  if (nutXinVaoDoi) {
+    nutXinVaoDoi.addEventListener("click", async () => {
+      const loiNhan = prompt("Lời nhắn xin vào đội (không bắt buộc):", "Tôi muốn tham gia đội này.");
+      try {
+        await guiYeuCauThanhVien(k.doiDang, nguoiDung.uid, loiNhan || "");
+        nutXinVaoDoi.outerHTML = `<div class="notice notice-ok">✅ Đã gửi yêu cầu vào đội. Đội trưởng sẽ duyệt.</div>`;
+      } catch (err) {
+        alert("Lỗi: " + loiTiengViet(err));
+      }
+    });
+  }
 
   // ----- Gửi yêu cầu -----
   const formYc = document.getElementById("form-yeu-cau");
@@ -1315,6 +1336,22 @@ async function veHoSoDoi() {
     ${canDanhGia ? `<div class="notice notice-warn">✍️ Bạn có ${canDanhGia} trận chưa bấm Hoàn thành & đánh giá. Mở trận (có nhãn ✍️) để đánh giá.</div>` : ""}
 
     <section class="section">
+      <div class="section-head"><h2>👥 Thành viên đội</h2></div>
+      <div id="vung-thanh-vien">${dangTai("Đang tải thành viên...")}</div>
+    </section>
+
+    <section class="section">
+      <div class="section-head"><h2>📋 Yêu cầu gia nhập đội</h2></div>
+      <div id="vung-yeu-cau-thanh-vien">${dangTai("Đang tải yêu cầu...")}</div>
+      <p class="team-meta" style="margin-top:8px">Vào đội người khác: mở trang chi tiết kèo, hoặc gửi yêu cầu từ trang hồ sơ đội bên dưới.</p>
+    </section>
+
+    <section class="section">
+      <div class="section-head"><h2>🚪 Đội đã tham gia</h2></div>
+      <div id="vung-doi-da-tham-gia">${dangTai("Đang tải...")}</div>
+    </section>
+
+    <section class="section">
       <div class="section-head"><h2>📅 Trận sắp tới (${sapToi.length})</h2></div>
       ${danhSachHtml(sapToi, `Chưa có trận nào được chốt. <a href="#tim-keo">Tìm kèo</a> hoặc <a href="#dang-keo">đăng kèo</a>.`)}
     </section>
@@ -1354,6 +1391,151 @@ async function veHoSoDoi() {
     });
   }
   veTab();
+
+  // ----- Thành viên đội -----
+  function veThanhVien() {
+    const vung = document.getElementById("vung-thanh-vien");
+    if (!vung) return;
+    const members = doi.members || [];
+    const laDoiTruong = doi.ownerUid === nguoiDung.uid;
+    if (members.length === 0) {
+      vung.innerHTML = `<div class="empty">Đội chưa có thành viên nào ngoài đội trưởng.</div>`;
+      return;
+    }
+    vung.innerHTML = members.map((m) => `
+      <div class="team-card" style="margin-bottom:8px">
+        <div class="team-avatar sm">${escapeHtml((m.tenHienThi || "?")[0].toUpperCase())}</div>
+        <div style="flex:1;min-width:0">
+          <b>${escapeHtml(m.tenHienThi)}</b>
+          ${m.uid === nguoiDung.uid ? `<span class="chip">Bạn</span>` : ""}
+          <div class="team-meta">Vào đội ${m.lucVao ? thoiGianTruoc(m.lucVao) : ""}</div>
+        </div>
+        ${m.uid === nguoiDung.uid ? `
+          <button class="btn btn-sm btn-outline" data-doi-ten-tv="${escapeHtml(m.uid)}">Đổi tên</button>
+        ` : ""}
+        ${laDoiTruong && m.uid !== doi.ownerUid ? `
+          <button class="btn btn-sm btn-danger" data-xoa-tv="${escapeHtml(m.uid)}">Xóa</button>
+        ` : ""}
+      </div>
+    `).join("");
+
+    // Đổi tên hiển thị của chính mình trong đội
+    vung.querySelectorAll("[data-doi-ten-tv]").forEach((nut) => nut.addEventListener("click", async () => {
+      const m = members.find((x) => x.uid === nut.dataset.doiTenTv);
+      const tenMoi = prompt("Tên hiển thị của bạn trong đội:", m.tenHienThi);
+      if (!tenMoi || tenMoi.trim() === m.tenHienThi || tenMoi.trim().length < 1 || tenMoi.trim().length > 40) return;
+      try {
+        await doiTenThanhVien(doi.id, m.uid, tenMoi.trim());
+        doiCuaToi = await layDoi(nguoiDung.uid);
+        veHoSoDoi();
+      } catch (err) { alert("Lỗi: " + loiTiengViet(err)); }
+    }));
+
+    // Đội trưởng xóa thành viên
+    vung.querySelectorAll("[data-xoa-tv]").forEach((nut) => nut.addEventListener("click", async () => {
+      if (!confirm("Xóa thành viên này khỏi đội?")) return;
+      try {
+        await xoaThanhVien(doi.id, nut.dataset.xoaTv);
+        doiCuaToi = await layDoi(nguoiDung.uid);
+        veHoSoDoi();
+      } catch (err) { alert("Lỗi: " + loiTiengViet(err)); }
+    }));
+  }
+  veThanhVien();
+
+  // ----- Yêu cầu gia nhập (đội trưởng duyệt) -----
+  async function taiVaVeYeuCau() {
+    const vung = document.getElementById("vung-yeu-cau-thanh-vien");
+    if (!vung) return;
+    try {
+      const ds = await layYeuCauDoi(doi.id);
+      if (!vanOTrang(hash)) return;
+      if (ds.length === 0) {
+        vung.innerHTML = `<div class="empty">Không có yêu cầu nào đang chờ.</div>`;
+        return;
+      }
+      vung.innerHTML = ds.map((y) => `
+        <div class="request">
+          <div class="team-avatar sm">👤</div>
+          <div class="request-body">
+            <b>${escapeHtml(y.doiTen || y.requestUid)}</b>
+            <span class="team-meta">${thoiGianTruoc(y.taoLuc)}${y.loiNhan ? ` · “${escapeHtml(y.loiNhan)}”` : ""}</span>
+            <div class="btn-row">
+              <button class="btn btn-primary btn-sm" data-chap-nhan-tv="${escapeHtml(y.requestUid)}">Chấp nhận</button>
+              <button class="btn btn-outline btn-sm" data-tu-choi-tv="${escapeHtml(y.requestUid)}">Từ chối</button>
+            </div>
+          </div>
+        </div>
+      `).join("");
+
+      vung.querySelectorAll("[data-chap-nhan-tv]").forEach((nut) => nut.addEventListener("click", async () => {
+        try {
+          await chapNhanThanhVien(doi.id, nut.dataset.chapNhanTv);
+          doiCuaToi = await layDoi(nguoiDung.uid);
+          veHoSoDoi();
+        } catch (err) { alert("Lỗi: " + loiTiengViet(err)); }
+      }));
+      vung.querySelectorAll("[data-tu-choi-tv]").forEach((nut) => nut.addEventListener("click", async () => {
+        if (!confirm("Từ chối yêu cầu này?")) return;
+        try {
+          await tuChoiThanhVien(doi.id, nut.dataset.tuChoiTv);
+          taiVaVeYeuCau();
+        } catch (err) { alert("Lỗi: " + loiTiengViet(err)); }
+      }));
+    } catch (err) {
+      console.error(err);
+      if (vanOTrang(hash)) vung.innerHTML = loiHtml(err);
+    }
+  }
+  taiVaVeYeuCau();
+
+  // ----- Các đội đã tham gia (với vai trò thành viên) -----
+  async function taiVaVeDaThamGia() {
+    const vung = document.getElementById("vung-doi-da-tham-gia");
+    if (!vung) return;
+    try {
+      const ds = await layDoiDaThamGia(nguoiDung.uid);
+      if (!vanOTrang(hash)) return;
+      if (ds.length === 0) {
+        vung.innerHTML = `<div class="empty">Bạn chưa là thành viên của đội nào khác.</div>`;
+        return;
+      }
+      vung.innerHTML = ds.map((d) => {
+        const thanhVienCuaToi = (d.members || []).find((m) => m.uid === nguoiDung.uid);
+        return `
+        <div class="team-card" style="margin-bottom:8px">
+          <div class="team-avatar">${escapeHtml(d.ten[0].toUpperCase())}</div>
+          <div style="flex:1">
+            <b>${escapeHtml(d.ten)}</b>
+            <div class="team-meta">📍 ${escapeHtml(d.khuVuc)} · ${escapeHtml(d.sanQuen)}</div>
+            <div class="team-meta">Tên của bạn trong đội: <b>${escapeHtml(thanhVienCuaToi?.tenHienThi || "")}</b></div>
+          </div>
+          <button class="btn btn-outline btn-sm" data-roi-doi="${escapeHtml(d.id)}">Rời đội</button>
+          <button class="btn btn-outline btn-sm" data-doi-ten-doi="${escapeHtml(d.id)}" data-ten-hien-thi="${escapeHtml(thanhVienCuaToi?.tenHienThi || "")}">Đổi tên</button>
+        </div>`;
+      }).join("");
+
+      vung.querySelectorAll("[data-roi-doi]").forEach((nut) => nut.addEventListener("click", async () => {
+        if (!confirm("Rời đội này?")) return;
+        try {
+          await xoaThanhVien(nut.dataset.roiDoi, nguoiDung.uid);
+          taiVaVeDaThamGia();
+        } catch (err) { alert("Lỗi: " + loiTiengViet(err)); }
+      }));
+      vung.querySelectorAll("[data-doi-ten-doi]").forEach((nut) => nut.addEventListener("click", async () => {
+        const tenMoi = prompt("Tên hiển thị trong đội:", nut.dataset.tenHienThi);
+        if (!tenMoi || tenMoi.trim().length < 1 || tenMoi.trim().length > 40) return;
+        try {
+          await doiTenThanhVien(nut.dataset.doiTenDoi, nguoiDung.uid, tenMoi.trim());
+          taiVaVeDaThamGia();
+        } catch (err) { alert("Lỗi: " + loiTiengViet(err)); }
+      }));
+    } catch (err) {
+      console.error(err);
+      if (vanOTrang(hash)) vung.innerHTML = loiHtml(err);
+    }
+  }
+  taiVaVeDaThamGia();
 }
 
 // -------------------------------------------------------------

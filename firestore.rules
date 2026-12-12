@@ -10,13 +10,16 @@ service cloud.firestore {
 
     // Kiểm tra dữ liệu hồ sơ đội có hợp lệ không
     function hoSoHopLe(d) {
-      return d.ten is string && d.ten.size() >= 2 && d.ten.size() <= 50
+      return d.keys().hasOnly(['ten', 'khuVuc', 'sanQuen', 'loaiSan', 'trinhDo', 'doiTruong',
+            'ownerUid', 'capNhatLuc', 'taoLuc', 'members'])
+        && d.ten is string && d.ten.size() >= 2 && d.ten.size() <= 50
         && d.khuVuc is string && d.khuVuc.size() <= 40
         && d.sanQuen is string && d.sanQuen.size() >= 1 && d.sanQuen.size() <= 80
         && d.loaiSan is list && d.loaiSan.size() >= 1 && d.loaiSan.size() <= 3
         && d.trinhDo in ['moi', 'trung-binh', 'kha', 'manh']
         && d.doiTruong is string && d.doiTruong.size() >= 1 && d.doiTruong.size() <= 40
-        && d.ownerUid == request.auth.uid;
+        && d.ownerUid == request.auth.uid
+        && (d.get('members', []) is list && d.get('members', []).size() <= 50);
     }
 
     // Tài khoản admin = có document admins/{uid} (tạo bằng tay trong Console)
@@ -384,6 +387,27 @@ service cloud.firestore {
       allow read: if true;
       allow create, update: if laAdmin();
       allow delete: if false;
+    }
+
+    // teamRequests/{teamId}_{requestUid}: yêu cầu gia nhập đội.
+    // targetUid = uid đội trưởng, requestUid = uid người gửi yêu cầu.
+    match /teamRequests/{reqId} {
+      // Đọc: chỉ đội trưởng của đội đích hoặc chính người gửi.
+      allow read: if request.auth != null
+        && (request.auth.uid == resource.data.targetUid
+            || request.auth.uid == resource.data.requestUid);
+      // Gửi yêu cầu: phải đăng nhập, requestUid phải là mình, đang chờ.
+      allow create: if request.auth != null
+        && request.resource.data.requestUid == request.auth.uid
+        && request.resource.data.trangThai == 'cho'
+        && request.resource.data.targetUid is string;
+      // Chấp nhận/từ chối: chỉ đội trưởng.
+      allow update: if request.auth != null
+        && request.auth.uid == resource.data.targetUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['trangThai'])
+        && request.resource.data.trangThai in ['chap-nhan', 'tu-choi'];
+      // Rút yêu cầu: chỉ người gửi.
+      allow delete: if request.auth != null && request.auth.uid == resource.data.requestUid;
     }
 
     // teams/{uid}: hồ sơ công khai của đội
