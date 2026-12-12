@@ -558,7 +558,7 @@ export async function chapNhanThanhVien(teamId, requestUid) {
       // Đọc tên hiển thị từ đội của người yêu cầu
       const doiSnap = await tx.get(doc(db, "teams", requestUid));
       const doiTen = doiSnap.exists() ? doiSnap.data().ten : "Thành viên";
-      members.push({ uid: requestUid, tenHienThi: doiTen, lucVao: serverTimestamp() });
+      members.push({ uid: requestUid, tenHienThi: doiTen, lucVao: Timestamp.now() });
       tx.update(teamRef, { members });
     }
     tx.update(reqRef, { trangThai: "chap-nhan" });
@@ -628,8 +628,8 @@ export async function xemYeuCauVaoDoi(uid, teamId) {
   const d = snap.data();
   const trangThaiMap = {
     cho: "đang chờ",
-    chap-nhan: "đã chấp nhận",
-    tu-choi: "bị từ chối",
+    "chap-nhan": "đã chấp nhận",
+    "tu-choi": "bị từ chối",
   };
   return {
     trangThai: trangThaiMap[d.trangThai] || d.trangThai,
