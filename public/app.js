@@ -1840,6 +1840,7 @@ async function trangTimDongDoi() {
     <div id="dd-danh-sach">${dangTai("Đang tải...")}</div>`;
 
   veNutDongDoi();
+  veFormDongDoi(); // vẽ lại form nếu trước đó đang mở
 
   try {
     const ds = (await layDongDoiSapToi(homNay())).sort((a, b) =>
@@ -1865,6 +1866,7 @@ function veNutDongDoi() {
   document.getElementById("dd-nut-form").addEventListener("click", () => {
     moFormDongDoi = !moFormDongDoi;
     veNutDongDoi();
+    veFormDongDoi(); // vẽ / xoá form tạo kèo theo trạng thái nút
   });
 }
 
