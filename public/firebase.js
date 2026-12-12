@@ -535,7 +535,7 @@ export async function rutYeuCauThanhVien(teamId, requestUid) {
   await deleteDoc(doc(db, "teamRequests", `${teamId}_${requestUid}`));
 }
 
-export async function layYeuCauCuaToi(teamId, requestUid) {
+export async function layYeuCauThanhVienCuaToi(teamId, requestUid) {
   const snap = await getDoc(doc(db, "teamRequests", `${teamId}_${requestUid}`));
   return snap.exists() ? { id: snap.id, ...snap.data() } : null;
 }

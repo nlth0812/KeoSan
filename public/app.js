@@ -21,7 +21,7 @@ import {
   hoanThanhTran, layDanhGiaNhanDuoc, layDanhGia,
   taoDongDoi, layDongDoiSapToi, binhChonDongDoi, boBinhChonDongDoi, xoaDongDoi,
   layCaiDat, luuCaiDat, themDanhMuc, xoaDanhMuc, suaDanhMuc, doiThuTu,
-  guiYeuCauThanhVien, rutYeuCauThanhVien, layYeuCauCuaToi as layYeuCauThanhVienCuaToi,
+  guiYeuCauThanhVien, rutYeuCauThanhVien, layYeuCauThanhVienCuaToi,
   layYeuCauDoi, chapNhanThanhVien, tuChoiThanhVien, xoaThanhVien, doiTenThanhVien, layDoiDaThamGia,
 } from "./firebase.js";
 
