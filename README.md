@@ -5,20 +5,31 @@ Web app tìm đối thủ đá giao hữu cho các đội bóng phong trào ở 
 ## Cấu trúc thư mục
 
 ```
-public/                  ← mọi thứ Netlify đưa lên web
+public/                  ← web tĩnh: được deploy lên Firebase Hosting
   index.html, styles.css, app.js, data.js, firebase.js, firebase-config.js
 firestore.rules          ← Security Rules của Firestore
 firestore.indexes.json   ← chỉ mục (index) Firestore cần
-firebase.json            ← cho Firebase CLI biết 2 file trên ở đâu
-netlify.toml             ← cho Netlify biết chỉ đưa thư mục public lên
-.github/workflows/deploy-firebase.yml  ← tự deploy rules khi có thay đổi
+firebase.json            ← cấu hình Firebase Hosting + Firestore
+.github/workflows/deploy-firebase.yml  ← tự deploy web + rules khi push main
 ```
 
 ## Tự động deploy
 
-- Đẩy code lên nhánh `main` → **Netlify** tự deploy web (thư mục `public`).
-- Nếu `firestore.rules` / `firestore.indexes.json` thay đổi → **GitHub Actions** tự deploy lên Firebase.
-- Chạy tay: tab **Actions** → **Deploy Firestore rules** → **Run workflow**.
+- Đẩy code lên nhánh `main` → **GitHub Actions** tự chạy workflow **"Deploy Kèo Sân lên Firebase"**:
+  - Web (thư mục `public`) lên **Firebase Hosting**: https://keosan-9eab6.web.app
+  - `firestore.rules` + `firestore.indexes.json` lên Firestore.
+- Chạy tay: tab **Actions** → **Deploy Kèo Sân lên Firebase** → **Run workflow**.
+
+## Chạy web trên máy
+
+Web là ES module nên không mở được bằng cách double-click `index.html`.
+Chạy server local trong thư mục dự án:
+
+```
+python -m http.server 8000 --directory public
+```
+
+rồi mở http://localhost:8000
 
 ## Bí mật
 

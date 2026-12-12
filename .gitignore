@@ -1,0 +1,8 @@
+# Không bao giờ đưa khoá bí mật lên GitHub
+*service-account*.json
+*-firebase-adminsdk-*.json
+sa.json
+.env
+.firebase/
+node_modules/
+.DS_Store
