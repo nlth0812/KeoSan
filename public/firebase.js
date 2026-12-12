@@ -462,3 +462,56 @@ export async function luuSan(id, san, uid) {
 export function xoaSan(id) {
   return deleteDoc(doc(db, "sanBong", id));
 }
+
+// ---------- Cài đặt (Settings) ----------
+// Lưu danh sách: khuVuc, loaiSan, trinhDo, nhanDanhGia
+// Cấu trúc: settings/{loai} → { id, ten, ... }
+export async function layCaiDat() {
+  const snap = await getDoc(doc(db, "settings", "data"));
+  if (!snap.exists()) return null;
+  return snap.data();
+}
+
+export async function luuCaiDat(data) {
+  await setDoc(doc(db, "settings", "data"), data, { merge: true });
+}
+
+// Thêm mục vào danh sách
+export async function themDanhMuc(loai, item) {
+  const data = await layCaiDat() || {};
+  if (!data[loai]) data[loai] = [];
+  data[loai].push({ id: item.id || Date.now().toString(), ten: item.ten });
+  await luuCaiDat(data);
+}
+
+// Xóa mục khỏi danh sách
+export async function xoaDanhMuc(loai, id) {
+  const data = await layCaiDat() || {};
+  if (data[loai]) {
+    data[loai] = data[loai].filter((x) => x.id !== id);
+  }
+  await luuCaiDat(data);
+}
+
+// Sửa tên mục
+export async function suaDanhMuc(loai, id, newTen) {
+  const data = await layCaiDat() || {};
+  if (data[loai]) {
+    const item = data[loai].find((x) => x.id === id);
+    if (item) item.ten = newTen;
+  }
+  await luuCaiDat(data);
+}
+
+// Đổi thứ tự mục
+export async function doiThuTu(loai, id, indexMoi) {
+  const data = await layCaiDat() || {};
+  if (data[loai]) {
+    const viTriCu = data[loai].findIndex((x) => x.id === id);
+    if (viTriCu >= 0 && viTriCu !== indexMoi) {
+      const item = data[loai].splice(viTriCu, 1)[0];
+      data[loai].splice(indexMoi, 0, item);
+    }
+  }
+  await luuCaiDat(data);
+}

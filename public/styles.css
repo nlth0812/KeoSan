@@ -368,6 +368,7 @@ fieldset.field legend { font-weight: 600; font-size: .88rem; padding: 0; margin-
 .pitch-actions .btn-cone { font-variant-numeric: tabular-nums; }
 .admin-row { border-top: 1px dashed var(--line); padding-top: 4px; gap: 16px; align-items: center; }
 .link-btn.danger { color: var(--red); }
+.settings-row { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 6px; }
 .vi-tri-steps { display: flex; gap: 8px; flex-wrap: wrap; }
 .vi-tri-steps .btn { flex: 1 1 220px; min-height: 46px; }
 .vi-tri-huong-dan { background: var(--cone-bg); color: #6b2c00; border-radius: var(--r-sm); padding: 10px 12px; font-size: .88rem; }

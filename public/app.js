@@ -20,6 +20,7 @@ import {
   chapNhanYeuCau, tuChoiYeuCau,
   hoanThanhTran, layDanhGiaNhanDuoc, layDanhGia,
   taoDongDoi, layDongDoiSapToi, binhChonDongDoi, boBinhChonDongDoi, xoaDongDoi,
+  layCaiDat, luuCaiDat, themDanhMuc, xoaDanhMuc, suaDanhMuc, doiThuTu,
 } from "./firebase.js";
 
 const app = document.getElementById("app");
@@ -28,6 +29,26 @@ const app = document.getElementById("app");
 let nguoiDung = null;  // { uid, email, ten } hoặc null
 let doiCuaToi = null;  // hồ sơ đội đọc từ Firestore, hoặc null nếu chưa tạo
 let laAdminToi = false; // true nếu tài khoản có document admins/{uid}
+
+// Settings từ Firestore (tải khi khởi động, override data.js)
+let DS_KHU_VUC = KHU_VUC;
+let DS_LOAI_SAN = LOAI_SAN;
+let DS_TRINH_DO = TRINH_DO;
+let DS_NHAN_DANH_GIA = NHAN_DANH_GIA;
+
+async function taiSettings() {
+  try {
+    const data = await layCaiDat();
+    if (data) {
+      if (Array.isArray(data.khuVuc)) DS_KHU_VUC = data.khuVuc.map(x => x.ten);
+      if (Array.isArray(data.loaiSan)) DS_LOAI_SAN = data.loaiSan;
+      if (Array.isArray(data.trinhDo)) DS_TRINH_DO = data.trinhDo;
+      if (Array.isArray(data.nhanDanhGia)) DS_NHAN_DANH_GIA = data.nhanDanhGia;
+    }
+  } catch (err) {
+    console.warn("Không tải được settings, dùng mặc định:", err);
+  }
+}
 
 // id đội của người đang đăng nhập (null nếu chưa có đội)
 function idDoiToi() { return doiCuaToi ? doiCuaToi.id : null; }
@@ -44,8 +65,8 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-function tenLoaiSan(id) { return (LOAI_SAN.find((s) => s.id === id) || {}).ten || id; }
-function tenTrinhDo(id) { return (TRINH_DO.find((t) => t.id === id) || {}).ten || id; }
+function tenLoaiSan(id) { return (DS_LOAI_SAN.find((s) => s.id === id) || {}).ten || id; }
+function tenTrinhDo(id) { return (DS_TRINH_DO.find((t) => t.id === id) || {}).ten || id; }
 
 function dinhDangTien(so) {
   return Number(so).toLocaleString("vi-VN") + "đ";
@@ -227,7 +248,7 @@ async function trangTimKeo() {
     <form class="filters" id="form-loc">
       <div class="field">
         <label for="loc-khu-vuc">Khu vực</label>
-        <select id="loc-khu-vuc" name="khuVuc">${optionsHtml(KHU_VUC, boLoc.khuVuc, "Tất cả")}</select>
+        <select id="loc-khu-vuc" name="khuVuc">${optionsHtml(DS_KHU_VUC, boLoc.khuVuc, "Tất cả")}</select>
       </div>
       <div class="field">
         <label for="loc-ngay">Ngày</label>
@@ -235,11 +256,11 @@ async function trangTimKeo() {
       </div>
       <div class="field">
         <label for="loc-loai-san">Loại sân</label>
-        <select id="loc-loai-san" name="loaiSan">${optionsHtml(LOAI_SAN, boLoc.loaiSan, "Tất cả")}</select>
+        <select id="loc-loai-san" name="loaiSan">${optionsHtml(DS_LOAI_SAN, boLoc.loaiSan, "Tất cả")}</select>
       </div>
       <div class="field">
         <label for="loc-trinh-do">Trình độ</label>
-        <select id="loc-trinh-do" name="trinhDo">${optionsHtml(TRINH_DO, boLoc.trinhDo, "Tất cả")}</select>
+        <select id="loc-trinh-do" name="trinhDo">${optionsHtml(DS_TRINH_DO, boLoc.trinhDo, "Tất cả")}</select>
       </div>
       <div class="actions">
         <span class="result-count" id="so-ket-qua"></span>
@@ -647,8 +668,8 @@ function tinhDiem(ds) {
   return { tb: tong / ds.length, so: ds.length, tags };
 }
 
-function tenNhan(id) { return (NHAN_DANH_GIA.find((n) => n.id === id) || { ten: id }).ten; }
-function laNhanTot(id) { return (NHAN_DANH_GIA.find((n) => n.id === id) || {}).tot !== false; }
+function tenNhan(id) { return (DS_NHAN_DANH_GIA.find((n) => n.id === id) || { ten: id }).ten; }
+function laNhanTot(id) { return (DS_NHAN_DANH_GIA.find((n) => n.id === id) || {}).tot !== false; }
 
 function saoChu(n) { return "★".repeat(n) + "☆".repeat(5 - n); }
 
@@ -712,7 +733,7 @@ function phanHoanThanhHtml(k, tenDoiKia, dgCuaToi, dgDoiKia) {
       <fieldset class="field">
         <legend>Điểm nổi bật <span class="hint">(tối đa 5)</span></legend>
         <div class="check-row">
-          ${NHAN_DANH_GIA.map((n) => `
+          ${DS_NHAN_DANH_GIA.map((n) => `
             <label class="check ${n.tot ? "" : "check-bad"}"><input type="checkbox" name="tags" value="${n.id}" /> ${escapeHtml(n.ten)}</label>`).join("")}
         </div>
       </fieldset>
@@ -768,17 +789,17 @@ function trangDangKeo() {
         </div>
         <div class="field">
           <label for="f-khu-vuc">Khu vực *</label>
-          <select id="f-khu-vuc" name="khuVuc" required>${optionsHtml(KHU_VUC, doi.khuVuc, "Chọn khu vực")}</select>
+          <select id="f-khu-vuc" name="khuVuc" required>${optionsHtml(DS_KHU_VUC, doi.khuVuc, "Chọn khu vực")}</select>
           <span class="error"></span>
         </div>
         <div class="field">
           <label for="f-loai-san">Loại sân *</label>
-          <select id="f-loai-san" name="loaiSan" required>${optionsHtml(LOAI_SAN, doi.loaiSan[0], "Chọn loại sân")}</select>
+          <select id="f-loai-san" name="loaiSan" required>${optionsHtml(DS_LOAI_SAN, doi.loaiSan[0], "Chọn loại sân")}</select>
           <span class="error"></span>
         </div>
         <div class="field">
           <label for="f-trinh-do">Trình độ mong muốn *</label>
-          <select id="f-trinh-do" name="trinhDo" required>${optionsHtml(TRINH_DO, doi.trinhDo, "Chọn trình độ")}</select>
+          <select id="f-trinh-do" name="trinhDo" required>${optionsHtml(DS_TRINH_DO, doi.trinhDo, "Chọn trình độ")}</select>
           <span class="error"></span>
         </div>
         <div class="field">
@@ -832,7 +853,7 @@ function trangDangKeo() {
     if (sanDaChon) {
       const s = sanDaChon;
       formDang.san.value = s.ten;
-      if (KHU_VUC.includes(s.khuVuc)) formDang.khuVuc.value = s.khuVuc;
+      if (DS_KHU_VUC.includes(s.khuVuc)) formDang.khuVuc.value = s.khuVuc;
       if ((s.loaiSan || []).length && !s.loaiSan.includes(formDang.loaiSan.value)) formDang.loaiSan.value = s.loaiSan[0];
       datViTri(s);
       oTenSan.hidden = true;
@@ -871,7 +892,7 @@ function trangDangKeo() {
     const theoKhu = {};
     dsSan.forEach((x) => (theoKhu[x.khuVuc] = theoKhu[x.khuVuc] || []).push(x));
     chonSan.innerHTML = `<option value="">Chọn sân...</option>` +
-      Object.keys(theoKhu).sort((a, b) => KHU_VUC.indexOf(a) - KHU_VUC.indexOf(b)).map((kv) => `
+      Object.keys(theoKhu).sort((a, b) => DS_KHU_VUC.indexOf(a) - DS_KHU_VUC.indexOf(b)).map((kv) => `
         <optgroup label="${escapeHtml(kv)}">
           ${theoKhu[kv].map((x) => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.ten)}${x.diaChi ? ` – ${escapeHtml(x.diaChi)}` : ""}</option>`).join("")}
         </optgroup>`).join("") +
@@ -1107,7 +1128,7 @@ async function veFormDoi() {
         </div>
         <div class="field">
           <label for="d-khu-vuc">Khu vực *</label>
-          <select id="d-khu-vuc" name="khuVuc" required>${optionsHtml(KHU_VUC, d.khuVuc, "Chọn khu vực")}</select>
+          <select id="d-khu-vuc" name="khuVuc" required>${optionsHtml(DS_KHU_VUC, d.khuVuc, "Chọn khu vực")}</select>
           <span class="error"></span>
         </div>
         <div class="field">
@@ -1118,14 +1139,14 @@ async function veFormDoi() {
         <fieldset class="field span-2 checks" id="nhom-loai-san">
           <legend>Loại sân đội hay đá * <span class="hint">(chọn một hoặc nhiều)</span></legend>
           <div class="check-row">
-            ${LOAI_SAN.map((s) => `
+            ${DS_LOAI_SAN.map((s) => `
               <label class="check"><input type="checkbox" name="loaiSan" value="${s.id}" ${d.loaiSan.includes(s.id) ? "checked" : ""} /> ${s.ten}</label>`).join("")}
           </div>
           <span class="error"></span>
         </fieldset>
         <div class="field">
           <label for="d-trinh-do">Trình độ đội *</label>
-          <select id="d-trinh-do" name="trinhDo" required>${optionsHtml(TRINH_DO, d.trinhDo, "Chọn trình độ")}</select>
+          <select id="d-trinh-do" name="trinhDo" required>${optionsHtml(DS_TRINH_DO, d.trinhDo, "Chọn trình độ")}</select>
           <span class="error"></span>
         </div>
         <div class="field">
@@ -1533,7 +1554,7 @@ async function trangSanBong() {
     <form class="filters filters-2" id="loc-san" onsubmit="return false" autocomplete="off">
       <div class="field">
         <label for="ls-khu-vuc">Khu vực</label>
-        <select id="ls-khu-vuc" name="khuVuc">${optionsHtml(KHU_VUC, locSan.khuVuc, "Tất cả")}</select>
+        <select id="ls-khu-vuc" name="khuVuc">${optionsHtml(DS_KHU_VUC, locSan.khuVuc, "Tất cả")}</select>
       </div>
       <div class="field">
         <label for="ls-tim">Tìm theo tên</label>
@@ -1617,7 +1638,7 @@ async function trangSanBong() {
           </div>
           <div class="field">
             <label for="s-khu-vuc">Khu vực *</label>
-            <select id="s-khu-vuc" name="khuVuc">${optionsHtml(KHU_VUC, s.khuVuc, "Chọn khu vực")}</select>
+            <select id="s-khu-vuc" name="khuVuc">${optionsHtml(DS_KHU_VUC, s.khuVuc, "Chọn khu vực")}</select>
             <span class="error"></span>
           </div>
           <div class="field">
@@ -1633,7 +1654,7 @@ async function trangSanBong() {
           <fieldset class="field span-2">
             <legend>Loại sân có ở đây *</legend>
             <div class="check-row">
-              ${LOAI_SAN.map((l) => `<label class="check"><input type="checkbox" name="loaiSan" value="${l.id}" ${(s.loaiSan || []).includes(l.id) ? "checked" : ""} /> ${l.ten}</label>`).join("")}
+              ${DS_LOAI_SAN.map((l) => `<label class="check"><input type="checkbox" name="loaiSan" value="${l.id}" ${(s.loaiSan || []).includes(l.id) ? "checked" : ""} /> ${l.ten}</label>`).join("")}
             </div>
             <span class="error"></span>
           </fieldset>
@@ -1815,7 +1836,151 @@ async function trangAdmin() {
       </div>
     </section>
     <p class="team-meta">Cập nhật lúc ${gioCapNhat}. Mỗi trình duyệt được tính tối đa 1 lượt / ngày (theo phiên mở web).</p>
+
+    <!-- QUẢN LÝ DANH MỤC -->
+    <section class="panel" style="margin-top:24px">
+      <h2>⚙️ Quản lý danh mục</h2>
+      <p class="team-meta">Thêm, sửa, xoá các danh sách dùng trong form đăng kèo. Chỉ admin có quyền thay đổi.</p>
+      <div id="settings-body"><div class="empty">Đang tải danh mục...</div></div>
+    </section>
   `;
+
+  // ----- Quản lý danh mục -----
+  let settings = null;
+  try {
+    settings = await layCaiDat();
+    if (!settings) {
+      // Lần đầu: tạo settings từ data.js
+      settings = {
+        khuVuc: KHU_VUC.map((ten) => ({ id: ten.toLowerCase().replace(/\s+/g, "-").replace(/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/g, c => c.normalize("NFD").replace(/[̀-ͯ]/g, "")), ten })),
+        loaiSan: LOAI_SAN.map((x) => ({ id: x.id, ten: x.ten })),
+        trinhDo: TRINH_DO.map((x) => ({ id: x.id, ten: x.ten })),
+        nhanDanhGia: NHAN_DANH_GIA.map((x) => ({ id: x.id, ten: x.ten, tot: x.tot })),
+      };
+      await luuCaiDat(settings);
+    }
+    if (location.hash !== "#admin") return;
+    veSettings(settings);
+  } catch (err) {
+    console.error(err);
+    document.getElementById("settings-body").innerHTML = loiHtml(err);
+  }
+
+  function veSettings(data) {
+    const vung = document.getElementById("settings-body");
+    if (!vung) return;
+    const cacTab = [
+      { id: "khuVuc", ten: "Khu vực" },
+      { id: "loaiSan", ten: "Loại sân" },
+      { id: "trinhDo", ten: "Trình độ" },
+      { id: "nhanDanhGia", ten: "Nhãn đánh giá" },
+    ];
+    vung.innerHTML = `
+      <div class="tabs" style="margin-bottom:12px">
+        ${cacTab.map((t, i) => `<button class="tab ${i === 0 ? "active" : ""}" data-tab-settings="${t.id}">${t.ten}<span class="count">${(data[t.id] || []).length}</span></button>`).join("")}
+      </div>
+      <div id="settings-list"></div>
+      <div style="margin-top:16px">
+        <div class="field" style="margin-bottom:8px">
+          <label for="settings-new">Thêm mục mới</label>
+          <input id="settings-new" type="text" placeholder="Nhập tên mới" maxlength="50" />
+        </div>
+        <button class="btn btn-primary" id="settings-add">+ Thêm vào danh sách đang chọn</button>
+      </div>
+    `;
+
+    let tabDangChon = "khuVuc";
+    function veDanhSach() {
+      const ds = data[tabDangChon] || [];
+      const o = document.getElementById("settings-list");
+      if (!o) return;
+      if (ds.length === 0) {
+        o.innerHTML = `<div class="empty">Danh sách trống.</div>`;
+        return;
+      }
+      o.innerHTML = ds.map((item, idx) => `
+        <div class="settings-row" style="display:flex;align-items:center;gap:8px;padding:8px;border:1px solid var(--line);border-radius:6px;margin-bottom:6px">
+          <span style="flex:1">${escapeHtml(item.ten)}</span>
+          <span class="team-meta" style="font-size:0.75rem">${escapeHtml(item.id)}</span>
+          <button class="btn btn-sm btn-outline" data-sua="${escapeHtml(item.id)}" title="Sửa tên">✏️</button>
+          <button class="btn btn-sm btn-outline" data-len="${escapeHtml(item.id)}" ${idx === 0 ? "disabled" : ""} title="Lên">↑</button>
+          <button class="btn btn-sm btn-outline" data-xuong="${escapeHtml(item.id)}" ${idx === ds.length - 1 ? "disabled" : ""} title="Xuống">↓</button>
+          <button class="btn btn-sm btn-danger" data-xoa="${escapeHtml(item.id)}" title="Xoá">🗑</button>
+        </div>
+      `).join("");
+
+      // Gắn sự kiện
+      o.querySelectorAll("[data-sua]").forEach((nut) => nut.addEventListener("click", async () => {
+        const id = nut.dataset.sua;
+        const item = ds.find((x) => x.id === id);
+        const tenMoi = prompt("Tên mới:", item.ten);
+        if (!tenMoi || tenMoi.trim() === item.ten) return;
+        try {
+          await suaDanhMuc(tabDangChon, id, tenMoi.trim());
+          settings = await layCaiDat();
+          veSettings(settings);
+          // Giữ lại tab đang chọn
+          document.querySelector(`[data-tab-settings="${tabDangChon}"]`)?.click();
+        } catch (err) { alert("Lỗi: " + loiTiengViet(err)); }
+      }));
+
+      o.querySelectorAll("[data-len]").forEach((nut) => nut.addEventListener("click", async () => {
+        const idx2 = ds.findIndex((x) => x.id === nut.dataset.len);
+        if (idx2 > 0) {
+          await doiThuTu(tabDangChon, nut.dataset.len, idx2 - 1);
+          settings = await layCaiDat();
+          veSettings(settings);
+          document.querySelector(`[data-tab-settings="${tabDangChon}"]`)?.click();
+        }
+      }));
+
+      o.querySelectorAll("[data-xuong]").forEach((nut) => nut.addEventListener("click", async () => {
+        const idx2 = ds.findIndex((x) => x.id === nut.dataset.xuong);
+        if (idx2 < ds.length - 1) {
+          await doiThuTu(tabDangChon, nut.dataset.xuong, idx2 + 1);
+          settings = await layCaiDat();
+          veSettings(settings);
+          document.querySelector(`[data-tab-settings="${tabDangChon}"]`)?.click();
+        }
+      }));
+
+      o.querySelectorAll("[data-xoa]").forEach((nut) => nut.addEventListener("click", async () => {
+        if (!confirm("Xóa mục này?")) return;
+        try {
+          await xoaDanhMuc(tabDangChon, nut.dataset.xoa);
+          settings = await layCaiDat();
+          veSettings(settings);
+          document.querySelector(`[data-tab-settings="${tabDangChon}"]`)?.click();
+        } catch (err) { alert("Lỗi: " + loiTiengViet(err)); }
+      }));
+    }
+
+    // Tabs
+    vung.querySelectorAll("[data-tab-settings]").forEach((nut) => nut.addEventListener("click", () => {
+      tabDangChon = nut.dataset.tabSettings;
+      vung.querySelectorAll("[data-tab-settings]").forEach((n) => n.classList.toggle("active", n === nut));
+      veDanhSach();
+    }));
+
+    // Thêm mới
+    const nutThem = document.getElementById("settings-add");
+    const oNhap = document.getElementById("settings-new");
+    nutThem.addEventListener("click", async () => {
+      const ten = oNhap.value.trim();
+      if (!ten) { alert("Nhập tên mục mới."); return; }
+      // Tạo id duy nhất
+      const id = ten.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || Date.now().toString();
+      try {
+        await themDanhMuc(tabDangChon, { id, ten });
+        oNhap.value = "";
+        settings = await layCaiDat();
+        veSettings(settings);
+        document.querySelector(`[data-tab-settings="${tabDangChon}"]`)?.click();
+      } catch (err) { alert("Lỗi: " + loiTiengViet(err)); }
+    });
+
+    veDanhSach();
+  }
 }
 
 // -------------------------------------------------------------
@@ -2040,6 +2205,7 @@ theoDoiDangNhap(async (user) => {
   laAdminToi = false;
   dangSuaDoi = false;
   if (!daKhoiDong) demLuotTruyCap(!!user);
+  // Tải settings từ Firestore trước khi vẽ trang
   if (user) {
     try {
       [doiCuaToi, laAdminToi] = await Promise.all([layDoi(user.uid), laAdmin(user.uid)]);
@@ -2049,6 +2215,8 @@ theoDoiDangNhap(async (user) => {
       return;
     }
   }
+  // Tải settings trước, sau đó mới vẽ trang
+  await taiSettings();
   capNhatMenuTaiKhoan();
   dieuHuong();
   if (!daKhoiDong) {

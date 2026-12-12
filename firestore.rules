@@ -378,6 +378,14 @@ service cloud.firestore {
           && moi[request.auth.uid].ten.size() <= 50);
     }
 
+    // settings/{id}: cài đặt danh mục (khu vực, loại sân, ...)
+    // Ai cũng đọc được; chỉ admin ghi được.
+    match /settings/{id} {
+      allow read: if true;
+      allow create, update: if laAdmin();
+      allow delete: if false;
+    }
+
     // teams/{uid}: hồ sơ công khai của đội
     match /teams/{uid} {
       // Ai đã đăng nhập cũng xem được hồ sơ đội (để biết đối thủ là ai)
