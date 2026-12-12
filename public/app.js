@@ -23,6 +23,7 @@ import {
   layCaiDat, luuCaiDat, themDanhMuc, xoaDanhMuc, suaDanhMuc, doiThuTu,
   guiYeuCauThanhVien, rutYeuCauThanhVien, layYeuCauThanhVienCuaToi,
   layYeuCauDoi, chapNhanThanhVien, tuChoiThanhVien, xoaThanhVien, doiTenThanhVien, layDoiDaThamGia,
+  layDanhSachDoi, layYeuCauThanhVienDaGui, xemYeuCauVaoDoi,
 } from "./firebase.js";
 
 const app = document.getElementById("app");
@@ -2344,6 +2345,133 @@ function veDanhSachDongDoi(ds) {
 }
 
 // -------------------------------------------------------------
+// 4c. TÌM ĐỘI BÓNG — tìm đội theo tên/khu vực rồi xin gia nhập
+// -------------------------------------------------------------
+const locDoiBong = { khuVuc: "", trinhDo: "", tim: "" };
+
+async function trangTimDoiBong() {
+  const hash = location.hash;
+  if (!nguoiDung) {
+    app.innerHTML = `<h1>Tìm đội bóng</h1><div class="empty"><p>Đăng nhập để xem danh sách đội và xin gia nhập.</p><a class="btn btn-primary" href="#doi-cua-toi">Đăng nhập</a></div>`;
+    return;
+  }
+  app.innerHTML = `
+    <h1>Tìm đội bóng</h1>
+    <p class="page-sub">Tìm đội ở Cần Thơ rồi bấm <b>Xin vào đội</b>. Đội trưởng duyệt xong, bạn đăng/gửi kèo dưới tên đội đó được.</p>
+    <form class="filters" id="form-loc-doi" onsubmit="return false" autocomplete="off">
+      <div class="field">
+        <label for="ld-tim">Tìm theo tên đội</label>
+        <input id="ld-tim" name="tim" type="search" placeholder="VD: FC Bến Ninh Kiều" value="${escapeHtml(locDoiBong.tim)}" />
+      </div>
+      <div class="field">
+        <label for="ld-khu-vuc">Khu vực</label>
+        <select id="ld-khu-vuc" name="khuVuc">${optionsHtml(DS_KHU_VUC, locDoiBong.khuVuc, "Tất cả")}</select>
+      </div>
+      <div class="field">
+        <label for="ld-trinh-do">Trình độ</label>
+        <select id="ld-trinh-do" name="trinhDo">${optionsHtml(DS_TRINH_DO, locDoiBong.trinhDo, "Tất cả")}</select>
+      </div>
+    </form>
+    <div id="ds-doi-bong">${dangTai("Đang tải danh sách đội...")}</div>`;
+
+  let dsDoi = null;
+  let yeuCauDaGui = {};
+  let doiDaThamGia = new Set();
+
+  function theDoiBongHtml(d) {
+    const laDoiCuaToi = d.id === nguoiDung.uid;
+    const members = d.members || [];
+    const laThanhVien = members.some((m) => m.uid === nguoiDung.uid);
+    const soThanhVien = 1 + members.filter((m) => m.uid !== d.ownerUid).length;
+    const yc = yeuCauDaGui[d.id];
+    let nutHtml;
+    if (laDoiCuaToi) {
+      nutHtml = `<span class="chip chip-pitch">Đội của bạn</span>`;
+    } else if (laThanhVien) {
+      nutHtml = `<span class="chip chip-gps">✓ Đã là thành viên</span>`;
+    } else if (yc && yc.trangThai === "cho") {
+      nutHtml = `<button class="btn btn-sm btn-outline" data-rut-yeu-cau="${escapeHtml(d.id)}">⏳ Đang chờ — rút yêu cầu</button>`;
+    } else if (yc && yc.trangThai === "tu-choi") {
+      nutHtml = `<button class="btn btn-sm btn-cone" data-xin-doi="${escapeHtml(d.id)}" data-ten="${escapeHtml(d.ten)}">Xin vào đội (gửi lại)</button>`;
+    } else {
+      nutHtml = `<button class="btn btn-sm btn-cone" data-xin-doi="${escapeHtml(d.id)}" data-ten="${escapeHtml(d.ten)}">Xin vào đội</button>`;
+    }
+    return `
+      <article class="pitch-card">
+        <div class="pitch-head">
+          <h3>${escapeHtml(d.ten)}</h3>
+          <span class="chip">${escapeHtml(d.khuVuc || "")}</span>
+        </div>
+        <div class="match-place">${icon("pin")}${escapeHtml(d.sanQuen || "")}</div>
+        <div class="chips">${(d.loaiSan || []).map((l) => `<span class="chip chip-pitch">${escapeHtml(tenLoaiSan(l))}</span>`).join("")}
+          <span class="chip">${escapeHtml(tenTrinhDo(d.trinhDo))}</span>
+          <span class="chip">${soThanhVien} thành viên</span></div>
+        <div class="btn-row" style="margin-top:8px">${nutHtml}</div>
+      </article>`;
+  }
+
+  function veKetQua() {
+    if (!dsDoi) return;
+    const tim = locDoiBong.tim.trim().toLowerCase();
+    const ds = dsDoi.filter((d) =>
+      (!locDoiBong.khuVuc || d.khuVuc === locDoiBong.khuVuc) &&
+      (!locDoiBong.trinhDo || d.trinhDo === locDoiBong.trinhDo) &&
+      (!tim || (d.ten || "").toLowerCase().includes(tim)));
+    const vung = document.getElementById("ds-doi-bong");
+    if (!vung) return;
+    vung.innerHTML = ds.length === 0
+      ? `<div class="empty">Không có đội nào khớp. Thử bỏ bớt bộ lọc.</div>`
+      : `<div class="grid">${ds.map(theDoiBongHtml).join("")}</div>`;
+
+    // Xin vào đội
+    vung.querySelectorAll("[data-xin-doi]").forEach((nut) => nut.addEventListener("click", async () => {
+      const loiNhan = prompt(`Lời nhắn khi xin vào đội "${nut.dataset.ten}" (không bắt buộc):`, "Tôi muốn tham gia đội này.");
+      nut.disabled = true;
+      nut.textContent = "Đang gửi...";
+      try {
+        await guiYeuCauThanhVien(nut.dataset.xinDoi, nguoiDung.uid, loiNhan || "");
+        yeuCauDaGui[nut.dataset.xinDoi] = { trangThai: "cho" };
+        veKetQua();
+      } catch (err) {
+        alert("Lỗi: " + loiTiengViet(err));
+        nut.disabled = false;
+        nut.textContent = "Xin vào đội";
+      }
+    }));
+    // Rút yêu cầu
+    vung.querySelectorAll("[data-rut-yeu-cau]").forEach((nut) => nut.addEventListener("click", async () => {
+      if (!confirm("Rút yêu cầu gia nhập đội này?")) return;
+      try {
+        await rutYeuCauThanhVien(nut.dataset.rutYeuCau, nguoiDung.uid);
+        delete yeuCauDaGui[nut.dataset.rutYeuCau];
+        veKetQua();
+      } catch (err) { alert("Lỗi: " + loiTiengViet(err)); }
+    }));
+  }
+
+  document.getElementById("form-loc-doi").addEventListener("input", (e) => {
+    locDoiBong[e.target.name] = e.target.value;
+    veKetQua();
+  });
+
+  try {
+    const [ds, dangGui, daThamGia] = await Promise.all([
+      layDanhSachDoi(),
+      layYeuCauThanhVienDaGui(nguoiDung.uid),
+      layDoiDaThamGia(nguoiDung.uid),
+    ]);
+    if (!vanOTrang(hash)) return;
+    dsDoi = ds;
+    yeuCauDaGui = dangGui || {};
+    doiDaThamGia = new Set(daThamGia.map((d) => d.id));
+    veKetQua();
+  } catch (err) {
+    console.error(err);
+    if (vanOTrang(hash)) document.getElementById("ds-doi-bong").innerHTML = loiHtml(err);
+  }
+}
+
+// -------------------------------------------------------------
 // 5. BỘ ĐIỀU HƯỚNG (router)
 // -------------------------------------------------------------
 let vuaDangId = null; // id kèo vừa đăng (để báo "Đã đăng kèo!" một lần)
@@ -2355,6 +2483,7 @@ function dieuHuong() {
   if (ten === "tim-keo") { trang = "tim-keo"; trangTimKeo(); }
   else if (ten === "dang-keo") { trang = "dang-keo"; trangDangKeo(); }
   else if (ten === "tim-dong-doi") { trang = "tim-dong-doi"; trangTimDongDoi(); }
+  else if (ten === "tim-doi-bong") { trang = "tim-doi-bong"; trangTimDoiBong(); }
   else if (ten === "doi-cua-toi") { trang = "doi-cua-toi"; trangDoiCuaToi(); }
   else if (ten === "admin") { trang = "admin"; trangAdmin(); }
   else if (ten === "san-bong") { trang = "san-bong"; trangSanBong(); }

@@ -605,3 +605,34 @@ export async function layDoiDaThamGia(uid) {
   }
   return keQua;
 }
+
+// Mọi đội bóng (cho trang Tìm đội bóng). Cần đăng nhập (rules: teams chỉ đọc khi đã đăng nhập).
+export async function layDanhSachDoi() {
+  const snap = await getDocs(query(collection(db, "teams"), limit(200)));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+// Mọi yêu cầu gia nhập đội tôi đã gửi (để biết đội nào đang chờ duyệt)
+export async function layYeuCauThanhVienDaGui(uid) {
+  const q = query(collection(db, "teamRequests"), where("requestUid", "==", uid));
+  const ds = (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
+  const theoTeam = {};
+  ds.forEach((y) => (theoTeam[y.targetUid] = y));
+  return theoTeam;
+}
+
+// Kiểm tra xem tài khoản đã gửi yêu cầu vào đội nào chưa
+export async function xemYeuCauVaoDoi(uid, teamId) {
+  const snap = await getDoc(doc(db, "teamRequests", `${teamId}_${uid}`));
+  if (!snap.exists()) return null;
+  const d = snap.data();
+  const trangThaiMap = {
+    cho: "đang chờ",
+    chap-nhan: "đã chấp nhận",
+    tu-choi: "bị từ chối",
+  };
+  return {
+    trangThai: trangThaiMap[d.trangThai] || d.trangThai,
+    loiNhan: d.loiNhan || "",
+  };
+}
