@@ -39,16 +39,12 @@ service cloud.firestore {
     // Quyền "đang là thành viên" thật của người dùng:
     // Ưu tiên kiểm tra teamRequests đã chap-nhan, fallback là check trực tiếp members trong team.
     function laThanhVienDaChapNhan(teamId) {
-      // Thử kiểm tra teamRequests trước
-      let yc = /databases/$(database)/documents/teamRequests/$(teamId + '_' + request.auth.uid);
-      if (request.auth != null && exists(yc) && get(yc).data.trangThai == 'chap-nhan') {
-        return true;
-      }
-      // Fallback: kiểm tra xem uid có trong members của team không
-      let teamSnap = /databases/$(database)/documents/teams/$(teamId);
       return request.auth != null
-        && exists(teamSnap)
-        && (teamSnap.data().members || []).some((m) => m.uid == request.auth.uid);
+        && (exists(/databases/$(database)/documents/teamRequests/$(teamId + '_' + request.auth.uid))
+            && get(/databases/$(database)/documents/teamRequests/$(teamId + '_' + request.auth.uid)).data.get('trangThai', '') == 'chap-nhan'
+          || (exists(/databases/$(database)/documents/teams/$(teamId))
+            && get(/databases/$(database)/documents/teams/$(teamId)).data.get('members', [])
+                .filter(m, m is map && m.get('uid', '') == request.auth.uid).size() > 0));
     }
 
     // Giấy phép khi TỰ đổi tên hiển thị của chính mình trong đội:
