@@ -19,7 +19,63 @@ service cloud.firestore {
         && d.trinhDo in ['moi', 'trung-binh', 'kha', 'manh']
         && d.doiTruong is string && d.doiTruong.size() >= 1 && d.doiTruong.size() <= 40
         && d.ownerUid == request.auth.uid
-        && (d.get('members', []) is list && d.get('members', []).size() <= 50);
+        && danhSachThanhVienHopLe(d.get('members', []));
+    }
+
+    // Mẫu mỗi thành viên trong danh sách members (lucVao không bắt buộc)
+    function thanhVienHopLe(m) {
+      return m is map
+        && m.keys().hasOnly(['uid', 'tenHienThi', 'lucVao'])
+        && m.keys().hasAll(['uid', 'tenHienThi'])
+        && m.uid is string && m.uid.size() >= 1 && m.uid.size() <= 128
+        && m.tenHienThi is string && m.tenHienThi.size() >= 1 && m.tenHienThi.size() <= 40;
+    }
+
+    // Danh sách thành viên: tối đa 50 người, mỗi người đúng mẫu
+    function danhSachThanhVienHopLe(ds) {
+      return ds is list && ds.size() <= 50
+        && ds.all(m, m is map && thanhVienHopLe(m));
+    }
+
+    // Quyền "đang là thành viên" thật của người dùng: có yêu cầu gia nhập đội
+    // đã được đội trưởng chấp nhận và chưa đánh dấu rời/xoá.
+    function laThanhVienDaChapNhan(teamId) {
+      let yc = /databases/$(database)/documents/teamRequests/$(teamId + '_' + request.auth.uid);
+      return request.auth != null
+        && exists(yc)
+        && get(yc).data.trangThai == 'chap-nhan';
+    }
+
+    // Giấy phép khi TỰ đổi tên hiển thị của chính mình trong đội:
+    // chỉ đổi được trường members, danh sách phải giữ nguyên mọi người
+    // (kể cả người khác), chỉ phần tử của mình được thay tên.
+    // (Đọc qua get('uid') để phần tử thừa/thiếu trường không gây lỗi runtime.)
+    function tuDoiTen(teamId, cu, moi) {
+      let phanTuCu = cu.filter(m, m is map && m.get('uid', '') == request.auth.uid);
+      let phanTuMoi = moi.filter(m, m is map && m.get('uid', '') == request.auth.uid);
+      return laThanhVienDaChapNhan(teamId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+        && moi.size() == cu.size()
+        && phanTuCu.size() == 1 && phanTuMoi.size() == 1
+        && moi.filter(m, !(m is map && m.get('uid', '') == request.auth.uid))
+             == cu.filter(m, !(m is map && m.get('uid', '') == request.auth.uid))
+        && phanTuMoi[0].get('tenHienThi', '') is string
+        && phanTuMoi[0].get('tenHienThi', '').size() >= 1 && phanTuMoi[0].get('tenHienThi', '').size() <= 40
+        && phanTuMoi[0].get('lucVao', '') == phanTuCu[0].get('lucVao', '');
+    }
+
+    // Giấy phép khi TỰ rời đội (xoaThanhVien cho chính mình):
+    // chỉ đổi được trường members, phải còn đúng 1 người ít hơn,
+    // và yêu cầu gia nhập phải chuyển sang 'da-roi' cùng lúc.
+    function tuRoiDoi(teamId, cu, moi) {
+      let yc = /databases/$(database)/documents/teamRequests/$(teamId + '_' + request.auth.uid);
+      return laThanhVienDaChapNhan(teamId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+        && moi.size() == cu.size() - 1
+        && cu.filter(m, m is map && m.get('uid', '') == request.auth.uid).size() == 1
+        && moi.filter(m, m is map && m.get('uid', '') == request.auth.uid).size() == 0
+        && existsAfter(yc)
+        && getAfter(yc).data.trangThai == 'da-roi';
     }
 
     // Tài khoản admin = có document admins/{uid} (tạo bằng tay trong Console)
@@ -401,11 +457,18 @@ service cloud.firestore {
         && request.resource.data.requestUid == request.auth.uid
         && request.resource.data.trangThai == 'cho'
         && request.resource.data.targetUid is string;
-      // Chấp nhận/từ chối: chỉ đội trưởng.
+      // Chấp nhận/từ chối: chỉ đội trưởng. Xoá/rời đội: đội trưởng hoặc chính thành viên,
+      // thành viên tự rời phải kèm việc xoá mình khỏi danh sách members của đội.
       allow update: if request.auth != null
-        && request.auth.uid == resource.data.targetUid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['trangThai'])
-        && request.resource.data.trangThai in ['chap-nhan', 'tu-choi'];
+        && ((request.auth.uid == resource.data.targetUid
+              && request.resource.data.trangThai in ['chap-nhan', 'tu-choi', 'da-roi'])
+            || (request.auth.uid == resource.data.requestUid
+              && resource.data.trangThai == 'chap-nhan'
+              && request.resource.data.trangThai == 'da-roi'
+              && existsAfter(/databases/$(database)/documents/teams/$(resource.data.targetUid))
+              && getAfter(/databases/$(database)/documents/teams/$(resource.data.targetUid)).data.get('members', [])
+                  .filter(m, m is map && m.get('uid', '') == request.auth.uid).size() == 0));
       // Rút yêu cầu: chỉ người gửi.
       allow delete: if request.auth != null && request.auth.uid == resource.data.requestUid;
     }
@@ -415,9 +478,15 @@ service cloud.firestore {
       // Ai đã đăng nhập cũng xem được hồ sơ đội (để biết đối thủ là ai)
       allow read: if request.auth != null;
       // Chỉ chủ tài khoản được tạo/sửa đội của chính mình
-      allow create, update: if request.auth != null
+      allow create: if request.auth != null
         && request.auth.uid == uid
         && hoSoHopLe(request.resource.data);
+      allow update: if request.auth != null
+        && ((request.auth.uid == uid && hoSoHopLe(request.resource.data))
+            // Thành viên tự đổi tên mình trong đội
+            || tuDoiTen(uid, resource.data.get('members', []), request.resource.data.get('members', []))
+            // Thành viên tự rời đội (kèm đánh dấu yêu cầu là 'da-roi')
+            || tuRoiDoi(uid, resource.data.get('members', []), request.resource.data.get('members', [])));
       allow delete: if false;
 
       // teams/{uid}/private/lienHe: số điện thoại — chỉ chủ đội ghi.

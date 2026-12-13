@@ -1411,7 +1411,7 @@ async function veHoSoDoi() {
           ${m.uid === nguoiDung.uid ? `<span class="chip">Bạn</span>` : ""}
           <div class="team-meta">Vào đội ${m.lucVao ? thoiGianTruoc(m.lucVao) : ""}</div>
         </div>
-        ${m.uid === nguoiDung.uid ? `
+        ${m.uid === nguoiDung.uid || (laDoiTruong && m.uid !== doi.ownerUid) ? `
           <button class="btn btn-sm btn-outline" data-doi-ten-tv="${escapeHtml(m.uid)}">Đổi tên</button>
         ` : ""}
         ${laDoiTruong && m.uid !== doi.ownerUid ? `
@@ -1420,10 +1420,12 @@ async function veHoSoDoi() {
       </div>
     `).join("");
 
-    // Đổi tên hiển thị của chính mình trong đội
+    // Đổi tên hiển thị: chính mình, hoặc đội trưởng sửa tên thành viên trong đội mình
     vung.querySelectorAll("[data-doi-ten-tv]").forEach((nut) => nut.addEventListener("click", async () => {
       const m = members.find((x) => x.uid === nut.dataset.doiTenTv);
-      const tenMoi = prompt("Tên hiển thị của bạn trong đội:", m.tenHienThi);
+      const tenMoi = prompt(
+        m.uid === nguoiDung.uid ? "Tên hiển thị của bạn trong đội:" : `Tên hiển thị của thành viên "${m.tenHienThi}" trong đội:`,
+        m.tenHienThi);
       if (!tenMoi || tenMoi.trim() === m.tenHienThi || tenMoi.trim().length < 1 || tenMoi.trim().length > 40) return;
       try {
         await doiTenThanhVien(doi.id, m.uid, tenMoi.trim());
@@ -2406,6 +2408,7 @@ async function trangTimDoiBong() {
         <div class="chips">${(d.loaiSan || []).map((l) => `<span class="chip chip-pitch">${escapeHtml(tenLoaiSan(l))}</span>`).join("")}
           <span class="chip">${escapeHtml(tenTrinhDo(d.trinhDo))}</span>
           <span class="chip">${soThanhVien} thành viên</span></div>
+        <div class="match-place">👤 Đội trưởng: ${escapeHtml(d.doiTruong || "")}${members.length ? `<br />Thành viên: ${members.map((m) => escapeHtml(m.tenHienThi)).join(", ")}` : ""}</div>
         <div class="btn-row" style="margin-top:8px">${nutHtml}</div>
       </article>`;
   }

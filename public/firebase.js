@@ -571,11 +571,15 @@ export async function tuChoiThanhVien(teamId, requestUid) {
 
 export async function xoaThanhVien(teamId, uid) {
   const teamRef = doc(db, "teams", teamId);
+  const reqRef = doc(db, "teamRequests", `${teamId}_${uid}`);
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(teamRef);
     if (!snap.exists()) return;
+    const reqSnap = await tx.get(reqRef);
     const members = (snap.data().members || []).filter((m) => m.uid !== uid);
     tx.update(teamRef, { members });
+    // Đánh dấu yêu cầu gia nhập là đã rời đội (để Firestore hết chấp nhận quyền thành viên)
+    if (reqSnap.exists()) tx.update(reqRef, { trangThai: "da-roi" });
   });
 }
 
