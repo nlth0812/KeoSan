@@ -22,13 +22,12 @@ service cloud.firestore {
         && danhSachThanhVienHopLe(d.get('members', []));
     }
 
-    // Mẫu mỗi thành viên trong danh sách members (lucVao không bắt buộc)
+    // Mẫu mỗi thành viên trong danh sách members — nới lỏng cho dữ liệu cũ
+    // (chỉ bắt buộc uid + tenHienThi đúng kiểu; bỏ qua các trường phụ như lucVao/role)
     function thanhVienHopLe(m) {
       return m is map
-        && m.keys().hasOnly(['uid', 'tenHienThi', 'lucVao'])
-        && m.keys().hasAll(['uid', 'tenHienThi'])
-        && m.uid is string && m.uid.size() >= 1 && m.uid.size() <= 128
-        && m.tenHienThi is string && m.tenHienThi.size() >= 1 && m.tenHienThi.size() <= 40;
+        && m.get('uid', '') is string && m.get('uid', '').size() >= 1 && m.get('uid', '').size() <= 128
+        && m.get('tenHienThi', '') is string && m.get('tenHienThi', '').size() >= 1 && m.get('tenHienThi', '').size() <= 40;
     }
 
     // Danh sách thành viên: tối đa 50 người, mỗi người đúng mẫu
