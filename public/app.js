@@ -1527,7 +1527,7 @@ async function veHoSoDoi() {
       }));
       vung.querySelectorAll("[data-doi-ten-doi]").forEach((nut) => nut.addEventListener("click", async () => {
         const tenMoi = prompt("Tên hiển thị trong đội:", nut.dataset.tenHienThi);
-        if (!tenMoi || tenMoi.trim().length < 1 || tenMoi.trim().length > 40) return;
+        if (!tenMoi || tenMoi.trim() === nut.dataset.tenHienThi || tenMoi.trim().length < 1 || tenMoi.trim().length > 40) return;
         try {
           await doiTenThanhVien(nut.dataset.doiTenDoi, nguoiDung.uid, tenMoi.trim());
           taiVaVeDaThamGia();
