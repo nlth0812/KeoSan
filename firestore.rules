@@ -37,13 +37,19 @@ service cloud.firestore {
         && ds.all(m, m is map && thanhVienHopLe(m));
     }
 
-    // Quyền "đang là thành viên" thật của người dùng: có yêu cầu gia nhập đội
-    // đã được đội trưởng chấp nhận và chưa đánh dấu rời/xoá.
+    // Quyền "đang là thành viên" thật của người dùng:
+    // Ưu tiên kiểm tra teamRequests đã chap-nhan, fallback là check trực tiếp members trong team.
     function laThanhVienDaChapNhan(teamId) {
+      // Thử kiểm tra teamRequests trước
       let yc = /databases/$(database)/documents/teamRequests/$(teamId + '_' + request.auth.uid);
+      if (request.auth != null && exists(yc) && get(yc).data.trangThai == 'chap-nhan') {
+        return true;
+      }
+      // Fallback: kiểm tra xem uid có trong members của team không
+      let teamSnap = /databases/$(database)/documents/teams/$(teamId);
       return request.auth != null
-        && exists(yc)
-        && get(yc).data.trangThai == 'chap-nhan';
+        && exists(teamSnap)
+        && (teamSnap.data().members || []).some((m) => m.uid == request.auth.uid);
     }
 
     // Giấy phép khi TỰ đổi tên hiển thị của chính mình trong đội:
