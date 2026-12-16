@@ -24,6 +24,9 @@ import {
   guiYeuCauThanhVien, rutYeuCauThanhVien, layYeuCauThanhVienCuaToi,
   layYeuCauDoi, chapNhanThanhVien, tuChoiThanhVien, xoaThanhVien, doiTenThanhVien, layDoiDaThamGia,
   layDanhSachDoi, layYeuCauThanhVienDaGui, xemYeuCauVaoDoi,
+  layDanhGiaMoiNhat, xoaBinhLuan,
+  guiBaoCao, layBaoCaoCuaToi, layBaoCaoMoiNhat, layAnhBaoCao, layGhiChuNoiBo, xuLyBaoCao,
+  layThongBaoTesting, luuThongBaoTesting,
 } from "./firebase.js";
 
 const app = document.getElementById("app");
@@ -1038,6 +1041,8 @@ function loiTiengViet(err) {
     "kss/khong-phai-doi": "Chỉ hai đội trong trận mới đánh giá được.",
     "kss/da-danh-gia": "Đội bạn đã đánh giá trận này rồi.",
     "kss/yc-khong-con": "Yêu cầu này không còn chờ nữa (đội kia có thể đã rút). Tải lại trang.",
+    "kss/anh-hong": "Không đọc được ảnh này. Hãy chọn ảnh JPG hoặc PNG khác.",
+    "kss/anh-qua-lon": "Ảnh quá lớn. Hãy cắt bớt ảnh rồi thử lại.",
     "failed-precondition": "Firestore cần tạo index (chỉ mục) cho phép đếm này. Việc này chỉ làm một lần.",
   };
   return bang[ma] || "Có lỗi xảy ra" + (ma ? ` (${ma})` : "") + ". Thử lại sau.";
@@ -1967,8 +1972,14 @@ async function trangAdmin() {
       <h1>Quản trị</h1>
       <button class="btn btn-outline" id="tai-lai">↻ Làm mới</button>
     </div>
-    <div id="admin-body"><div class="empty">Đang đếm số liệu...</div></div>`;
+    <div id="admin-body"><div class="empty">Đang đếm số liệu...</div></div>
+    <section class="panel" id="admin-bao-cao"></section>
+    <section class="panel" id="admin-binh-luan"></section>
+    <section class="panel" id="admin-thong-bao"></section>`;
   document.getElementById("tai-lai").addEventListener("click", () => trangAdmin());
+  veAdminBaoCao();
+  veAdminBinhLuan();
+  veAdminThongBao();
 
   let tk;
   try {
@@ -2474,6 +2485,369 @@ async function trangTimDoiBong() {
   }
 }
 
+const SO_DONG_MOI_LAN = 50;
+let thongBaoTesting = { noiDung: THONG_BAO_TESTING, hien: true };
+
+async function taiThongBaoTesting() {
+  try {
+    thongBaoTesting = (await layThongBaoTesting()) || thongBaoTesting;
+  } catch (err) {
+    console.warn("Không tải được thông báo, dùng mặc định:", err);
+  }
+}
+
+function veThongBaoTesting() {
+  const khoa = "keosan_dong_thong_bao";
+  const o = document.getElementById("thong-bao-testing");
+  let daDong = false;
+  try { daDong = localStorage.getItem(khoa) === thongBaoTesting.noiDung; } catch (e) { daDong = false; }
+  o.hidden = !thongBaoTesting.hien || !thongBaoTesting.noiDung || daDong;
+  if (o.hidden) return;
+  o.innerHTML = `
+    <p>${escapeHtml(thongBaoTesting.noiDung)} <a href="#ho-tro">Gửi phản hồi</a></p>
+    <button type="button" aria-label="Đóng thông báo">✕</button>`;
+  o.querySelector("button").addEventListener("click", () => {
+    o.hidden = true;
+    try { localStorage.setItem(khoa, thongBaoTesting.noiDung); } catch (e) { console.warn(e); }
+  });
+}
+
+function tenLoaiBaoCao(id) { return (LOAI_BAO_CAO.find((l) => l.id === id) || { ten: id }).ten; }
+
+function trangThaiBaoCaoHtml(id) {
+  const tt = TRANG_THAI_BAO_CAO[id] || TRANG_THAI_BAO_CAO.pending;
+  return `<span class="status ${tt.mau}">${tt.ten}</span>`;
+}
+
+async function nenAnh(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    try { await img.decode(); } catch (e) { throw { code: "kss/anh-hong" }; }
+    const khung = document.createElement("canvas");
+    for (const [canhDai, chatLuong] of [[1600, .8], [1280, .7], [1024, .6], [800, .5]]) {
+      const tiLe = Math.min(1, canhDai / Math.max(img.naturalWidth, img.naturalHeight));
+      khung.width = Math.max(1, Math.round(img.naturalWidth * tiLe));
+      khung.height = Math.max(1, Math.round(img.naturalHeight * tiLe));
+      const but = khung.getContext("2d");
+      but.fillStyle = "#fff";
+      but.fillRect(0, 0, khung.width, khung.height);
+      but.drawImage(img, 0, 0, khung.width, khung.height);
+      const duLieu = khung.toDataURL("image/jpeg", chatLuong);
+      if (duLieu.length <= 700000) return duLieu;
+    }
+    throw { code: "kss/anh-qua-lon" };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function anhBaoCaoHtml(duLieu) {
+  return duLieu
+    ? `<img class="bc-anh" src="${escapeHtml(duLieu)}" alt="Ảnh chụp màn hình đính kèm" />`
+    : `<p class="team-meta">Không tìm thấy ảnh đính kèm.</p>`;
+}
+
+function trangHoTro() {
+  app.innerHTML = `
+    <h1>Hỗ trợ</h1>
+    <p class="page-sub">Gặp lỗi hoặc có góp ý? Gửi cho chúng tôi, phản hồi sẽ hiện ngay tại trang này.</p>
+    ${!nguoiDung
+      ? `<div class="empty">Đăng nhập để gửi báo cáo và theo dõi phản hồi.
+          <p><a class="btn btn-primary" href="#doi-cua-toi">Đăng nhập</a></p></div>`
+      : `<form class="form-card" id="form-bao-cao" novalidate>
+          <div class="form-grid">
+            <div class="field span-2">
+              <label for="bc-tieu-de">Tiêu đề *</label>
+              <input id="bc-tieu-de" name="tieuDe" maxlength="100" placeholder="VD: Không bấm được nút Đăng kèo" />
+              <span class="error"></span>
+            </div>
+            <div class="field span-2">
+              <label for="bc-loai">Loại vấn đề *</label>
+              <select id="bc-loai" name="loai">${optionsHtml(LOAI_BAO_CAO, "bug")}</select>
+            </div>
+            <div class="field span-2">
+              <label for="bc-mo-ta">Mô tả chi tiết *</label>
+              <textarea id="bc-mo-ta" name="moTa" rows="5" maxlength="2000" placeholder="Bạn đang làm gì, điều gì đã xảy ra, bạn dùng điện thoại hay máy tính?"></textarea>
+              <span class="error"></span>
+            </div>
+            <div class="field span-2">
+              <label for="bc-anh">Ảnh chụp màn hình (không bắt buộc)</label>
+              <input id="bc-anh" name="anh" type="file" accept="image/*" />
+              <span class="hint">1 ảnh, tự thu nhỏ trước khi gửi. Hãy che thông tin riêng tư trong ảnh.</span>
+            </div>
+            <div class="span-2">
+              <div id="bc-thong-bao" aria-live="polite"></div>
+              <button class="btn btn-primary btn-block" type="submit">Gửi báo cáo</button>
+              <p class="team-meta">Báo cáo được gửi kèm tên hiển thị và email của bạn. Chỉ bạn và Admin xem được.</p>
+            </div>
+          </div>
+        </form>
+        <section class="section">
+          <div class="section-head"><h2>Báo cáo của bạn</h2></div>
+          <div id="bc-cua-toi">${dangTai()}</div>
+        </section>`}`;
+  if (!nguoiDung) return;
+
+  veBaoCaoCuaToi();
+  const form = document.getElementById("form-bao-cao");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const tb = document.getElementById("bc-thong-bao");
+    const bc = { tieuDe: form.tieuDe.value.trim(), loai: form.loai.value, moTa: form.moTa.value.trim() };
+    const loi = {};
+    if (bc.tieuDe.length < 3) loi.tieuDe = "Tiêu đề cần ít nhất 3 ký tự.";
+    if (bc.moTa.length < 10) loi.moTa = "Mô tả cần ít nhất 10 ký tự.";
+    hienLoiForm(form, loi);
+    tb.innerHTML = "";
+    if (Object.keys(loi).length) return;
+
+    const nut = form.querySelector("button[type=submit]");
+    nut.disabled = true;
+    nut.textContent = "Đang gửi...";
+    try {
+      const anh = form.anh.files[0] ? await nenAnh(form.anh.files[0]) : "";
+      await guiBaoCao(bc, tenGoiToi().slice(0, 50), anh);
+      form.reset();
+      tb.innerHTML = `<div class="notice notice-ok">✅ Đã gửi báo cáo. Cảm ơn bạn đã góp ý!</div>`;
+      veBaoCaoCuaToi();
+    } catch (err) {
+      console.error(err);
+      tb.innerHTML = loiHtml(err);
+    }
+    nut.disabled = false;
+    nut.textContent = "Gửi báo cáo";
+  });
+}
+
+async function veBaoCaoCuaToi() {
+  let html, ds = [];
+  try {
+    ds = (await layBaoCaoCuaToi(nguoiDung.uid))
+      .sort((a, b) => (b.taoLuc?.seconds || 0) - (a.taoLuc?.seconds || 0));
+    html = ds.length === 0
+      ? `<div class="empty">Bạn chưa gửi báo cáo nào.</div>`
+      : ds.map((b) => `
+        <article class="bc-the">
+          <div class="match-top"><b class="bc-chu">${escapeHtml(b.tieuDe)}</b>${trangThaiBaoCaoHtml(b.trangThai)}</div>
+          <div class="team-meta">${escapeHtml(tenLoaiBaoCao(b.loai))} · ${escapeHtml(thoiGianTruoc(b.taoLuc))}</div>
+          <p class="bc-chu">${escapeHtml(b.moTa)}</p>
+          ${b.coAnh ? `<div><button type="button" class="link-btn" data-xem-anh="${escapeHtml(b.id)}">Xem ảnh đính kèm</button></div>` : ""}
+          ${b.phanHoi ? `<div class="notice notice-info bc-chu"><b>Phản hồi từ Admin:</b> ${escapeHtml(b.phanHoi)}</div>` : ""}
+        </article>`).join("");
+  } catch (err) {
+    console.error(err);
+    html = loiHtml(err);
+  }
+  const o = document.getElementById("bc-cua-toi");
+  if (!o) return;
+  o.innerHTML = html;
+  o.querySelectorAll("[data-xem-anh]").forEach((nut) => nut.addEventListener("click", async () => {
+    nut.disabled = true;
+    const vung = nut.parentElement;
+    try { vung.innerHTML = anhBaoCaoHtml(await layAnhBaoCao(nut.dataset.xemAnh)); }
+    catch (err) { vung.innerHTML = loiHtml(err); }
+  }));
+}
+
+let locBaoCao = "";
+
+async function veAdminBaoCao(soLuong = SO_DONG_MOI_LAN) {
+  const o = document.getElementById("admin-bao-cao");
+  o.innerHTML = `<h2>Báo cáo từ người dùng</h2>${dangTai()}`;
+  let ds;
+  try { ds = await layBaoCaoMoiNhat(soLuong); }
+  catch (err) {
+    console.error(err);
+    o.innerHTML = `<h2>Báo cáo từ người dùng</h2>${loiHtml(err)}`;
+    return;
+  }
+  const dem = (tt) => ds.filter((b) => !tt || b.trangThai === tt).length;
+
+  function ve() {
+    const loc = ds.filter((b) => !locBaoCao || b.trangThai === locBaoCao);
+    const cacTab = [["", "Tất cả"], ...Object.entries(TRANG_THAI_BAO_CAO).map(([id, t]) => [id, t.ten])];
+    o.innerHTML = `
+      <h2>Báo cáo từ người dùng</h2>
+      <div class="tabs">${cacTab.map(([id, ten]) =>
+        `<button class="tab ${id === locBaoCao ? "active" : ""}" data-loc="${id}">${ten}<span class="count">${dem(id)}</span></button>`).join("")}</div>
+      ${loc.length === 0 ? `<div class="empty">Không có báo cáo nào.</div>` : loc.map((b) => `
+        <details class="bc-the" data-bc="${escapeHtml(b.id)}">
+          <summary>
+            <span class="match-top"><b class="bc-chu">${escapeHtml(b.tieuDe)}</b>${trangThaiBaoCaoHtml(b.trangThai)}</span>
+            <span class="team-meta bc-chu">${escapeHtml(tenLoaiBaoCao(b.loai))} · ${escapeHtml(b.tenNguoiGui)} · ${escapeHtml(thoiGianTruoc(b.taoLuc))}</span>
+          </summary>
+          <div data-chi-tiet></div>
+        </details>`).join("")}
+      ${ds.length === soLuong ? `<button class="btn btn-outline btn-block" data-them>Xem thêm</button>` : ""}`;
+    o.querySelectorAll("[data-loc]").forEach((nut) =>
+      nut.addEventListener("click", () => { locBaoCao = nut.dataset.loc; ve(); }));
+    o.querySelectorAll("[data-bc]").forEach((the) => the.addEventListener("toggle", () => {
+      if (the.open) moChiTiet(the, ds.find((b) => b.id === the.dataset.bc));
+    }));
+    o.querySelector("[data-them]")?.addEventListener("click", () => veAdminBaoCao(soLuong + SO_DONG_MOI_LAN));
+  }
+
+  async function moChiTiet(the, b) {
+    const vung = the.querySelector("[data-chi-tiet]");
+    if (vung.innerHTML) return;
+    vung.innerHTML = dangTai();
+    let anh, ghiChu;
+    try {
+      [anh, ghiChu] = await Promise.all([b.coAnh ? layAnhBaoCao(b.id) : "", layGhiChuNoiBo(b.id)]);
+    } catch (err) {
+      console.error(err);
+      vung.innerHTML = loiHtml(err);
+      return;
+    }
+    const ma = escapeHtml(b.id);
+    const luc = b.taoLuc ? new Date(b.taoLuc.seconds * 1000).toLocaleString("vi-VN") : "";
+    vung.innerHTML = `
+      <p class="team-meta bc-chu">Người gửi: <b>${escapeHtml(b.tenNguoiGui)}</b> · ${escapeHtml(b.emailNguoiGui)} · ${escapeHtml(luc)}</p>
+      <p class="bc-chu">${escapeHtml(b.moTa)}</p>
+      ${b.coAnh ? anhBaoCaoHtml(anh) : ""}
+      <form class="form-grid" style="margin-top:12px">
+        <div class="field span-2">
+          <label for="tt-${ma}">Trạng thái xử lý</label>
+          <select id="tt-${ma}" name="trangThai">${optionsHtml(Object.entries(TRANG_THAI_BAO_CAO).map(([id, t]) => ({ id, ten: t.ten })), b.trangThai)}</select>
+        </div>
+        <div class="field">
+          <label for="gc-${ma}">Ghi chú nội bộ</label>
+          <textarea id="gc-${ma}" name="ghiChu" rows="3" maxlength="1000">${escapeHtml(ghiChu)}</textarea>
+          <span class="hint">Chỉ Admin thấy.</span>
+        </div>
+        <div class="field">
+          <label for="ph-${ma}">Phản hồi người dùng</label>
+          <textarea id="ph-${ma}" name="phanHoi" rows="3" maxlength="1000">${escapeHtml(b.phanHoi)}</textarea>
+          <span class="hint">Người gửi sẽ thấy ở trang Hỗ trợ.</span>
+        </div>
+        <div class="span-2">
+          <div data-tb aria-live="polite"></div>
+          <button class="btn btn-primary" type="submit">Lưu xử lý</button>
+        </div>
+      </form>`;
+    const form = vung.querySelector("form");
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const nut = form.querySelector("button");
+      const tb = form.querySelector("[data-tb]");
+      const moi = { trangThai: form.trangThai.value, phanHoi: form.phanHoi.value.trim() };
+      nut.disabled = true;
+      tb.innerHTML = "";
+      try {
+        await xuLyBaoCao(b.id, { ...moi, ghiChu: form.ghiChu.value.trim() });
+        Object.assign(b, moi);
+        the.querySelector(".status").outerHTML = trangThaiBaoCaoHtml(b.trangThai);
+        o.querySelectorAll("[data-loc]").forEach((tab) =>
+          (tab.querySelector(".count").textContent = dem(tab.dataset.loc)));
+        tb.innerHTML = `<div class="notice notice-ok">✅ Đã lưu.</div>`;
+      } catch (err) {
+        console.error(err);
+        tb.innerHTML = loiHtml(err);
+      }
+      nut.disabled = false;
+    });
+  }
+
+  ve();
+}
+
+async function veAdminBinhLuan(soLuong = SO_DONG_MOI_LAN) {
+  const o = document.getElementById("admin-binh-luan");
+  o.innerHTML = `<h2>Bình luận của người dùng</h2>${dangTai()}`;
+  let ds;
+  try { ds = await layDanhGiaMoiNhat(soLuong); }
+  catch (err) {
+    console.error(err);
+    o.innerHTML = `<h2>Bình luận của người dùng</h2>${loiHtml(err)}`;
+    return;
+  }
+
+  function ve() {
+    const coChu = ds.filter((dg) => dg.nhanXet);
+    o.innerHTML = `
+      <h2>Bình luận của người dùng</h2>
+      <p class="team-meta">Nhận xét trong đánh giá sau trận. Xoá bình luận chỉ xoá phần chữ, số sao và nhãn vẫn giữ nguyên.</p>
+      ${coChu.length === 0 ? `<div class="empty">Không có bình luận nào.</div>` : coChu.map((dg) => `
+        <article class="bc-the">
+          <div class="review-head">
+            <span class="bc-chu"><b>${escapeHtml(dg.tuDoiTen)}</b> → <b>${escapeHtml(dg.choDoiTen)}</b> · ${escapeHtml(thoiGianTruoc(dg.taoLuc))}</span>
+            <span class="stars-text">${saoChu(dg.soSao)}</span>
+          </div>
+          <p class="bc-chu">${escapeHtml(dg.nhanXet)}</p>
+          <div class="btn-row" data-vung-xoa>
+            <button class="link-btn danger" data-xoa-bl="${escapeHtml(dg.id)}">Xoá bình luận</button>
+          </div>
+        </article>`).join("")}
+      ${ds.length === soLuong ? `<button class="btn btn-outline btn-block" data-them>Xem thêm</button>` : ""}`;
+    o.querySelectorAll("[data-xoa-bl]").forEach((nut) => nut.addEventListener("click", () => hoiXoa(nut)));
+    o.querySelector("[data-them]")?.addEventListener("click", () => veAdminBinhLuan(soLuong + SO_DONG_MOI_LAN));
+  }
+
+  function hoiXoa(nut) {
+    const id = nut.dataset.xoaBl;
+    const vung = nut.closest("[data-vung-xoa]");
+    vung.innerHTML = `
+      <span class="team-meta" style="flex-basis:100%">Xoá bình luận này? Không khôi phục được.</span>
+      <button class="btn btn-outline" data-khong>Không</button>
+      <button class="btn btn-danger" data-co>Xoá bình luận</button>`;
+    vung.querySelector("[data-khong]").addEventListener("click", ve);
+    const co = vung.querySelector("[data-co]");
+    co.addEventListener("click", async () => {
+      co.disabled = true;
+      try {
+        await xoaBinhLuan(id);
+        ds.find((dg) => dg.id === id).nhanXet = "";
+        ve();
+      } catch (err) {
+        console.error(err);
+        vung.innerHTML = loiHtml(err);
+      }
+    });
+  }
+
+  ve();
+}
+
+function veAdminThongBao() {
+  const o = document.getElementById("admin-thong-bao");
+  o.innerHTML = `
+    <h2>Thông báo đầu trang</h2>
+    <form class="form-grid">
+      <div class="field span-2">
+        <label for="tb-noi-dung">Nội dung</label>
+        <textarea id="tb-noi-dung" name="noiDung" rows="4" maxlength="500">${escapeHtml(thongBaoTesting.noiDung)}</textarea>
+        <span class="hint">Đổi nội dung thì người đã đóng thông báo cũ sẽ thấy lại.</span>
+      </div>
+      <div class="field span-2">
+        <label class="check" style="align-self:flex-start"><input type="checkbox" name="hien" ${thongBaoTesting.hien ? "checked" : ""} /> Hiện thông báo trên web</label>
+      </div>
+      <div class="span-2">
+        <div data-tb aria-live="polite"></div>
+        <button class="btn btn-primary" type="submit">Lưu thông báo</button>
+      </div>
+    </form>`;
+  const form = o.querySelector("form");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const nut = form.querySelector("button");
+    const tb = form.querySelector("[data-tb]");
+    const moi = { noiDung: form.noiDung.value.trim(), hien: form.hien.checked };
+    nut.disabled = true;
+    try {
+      await luuThongBaoTesting(moi.noiDung, moi.hien);
+      thongBaoTesting = moi;
+      veThongBaoTesting();
+      tb.innerHTML = `<div class="notice notice-ok">✅ Đã lưu.</div>`;
+    } catch (err) {
+      console.error(err);
+      tb.innerHTML = loiHtml(err);
+    }
+    nut.disabled = false;
+  });
+}
+
 // -------------------------------------------------------------
 // 5. BỘ ĐIỀU HƯỚNG (router)
 // -------------------------------------------------------------
@@ -2488,6 +2862,7 @@ function dieuHuong() {
   else if (ten === "tim-dong-doi") { trang = "tim-dong-doi"; trangTimDongDoi(); }
   else if (ten === "tim-doi-bong") { trang = "tim-doi-bong"; trangTimDoiBong(); }
   else if (ten === "doi-cua-toi") { trang = "doi-cua-toi"; trangDoiCuaToi(); }
+  else if (ten === "ho-tro") { trang = "ho-tro"; trangHoTro(); }
   else if (ten === "admin") { trang = "admin"; trangAdmin(); }
   else if (ten === "san-bong") { trang = "san-bong"; trangSanBong(); }
   else if (ten.startsWith("keo-")) {
@@ -2530,7 +2905,8 @@ theoDoiDangNhap(async (user) => {
     }
   }
   // Tải settings trước, sau đó mới vẽ trang
-  await taiSettings();
+  await Promise.all([taiSettings(), taiThongBaoTesting()]);
+  veThongBaoTesting();
   capNhatMenuTaiKhoan();
   dieuHuong();
   if (!daKhoiDong) {

@@ -256,7 +256,10 @@ service cloud.firestore {
     match /danhGia/{dgId} {
       allow read: if true;
       allow create: if danhGiaHopLe(dgId, request.resource.data);
-      allow update, delete: if false;
+      allow update: if laAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nhanXet'])
+        && request.resource.data.nhanXet == '';
+      allow delete: if false;
     }
 
     function danhGiaHopLe(dgId, d) {
@@ -428,6 +431,64 @@ service cloud.firestore {
       allow read: if true;
       allow create, update: if laAdmin();
       allow delete: if false;
+    }
+
+    match /baoCao/{bcId} {
+      allow read: if request.auth != null
+        && (resource.data.nguoiGui == request.auth.uid || laAdmin());
+      allow create: if request.auth != null && baoCaoHopLe(request.resource.data);
+      allow update: if laAdmin() && xuLyBaoCaoHopLe();
+      allow delete: if false;
+
+      match /anh/{anhId} {
+        allow read: if request.auth != null
+          && (get(/databases/$(database)/documents/baoCao/$(bcId)).data.nguoiGui == request.auth.uid
+              || laAdmin());
+        allow create: if request.auth != null
+          && anhId == 'chupManHinh'
+          && !exists(/databases/$(database)/documents/baoCao/$(bcId))
+          && getAfter(/databases/$(database)/documents/baoCao/$(bcId)).data.nguoiGui == request.auth.uid
+          && request.resource.data.keys().hasOnly(['duLieu'])
+          && request.resource.data.duLieu is string
+          && request.resource.data.duLieu.size() <= 700000
+          && request.resource.data.duLieu[0:23] == 'data:image/jpeg;base64,';
+        allow update, delete: if false;
+      }
+
+      match /noiBo/{docId} {
+        allow read: if laAdmin();
+        allow create, update: if laAdmin()
+          && docId == 'ghiChu'
+          && request.resource.data.keys().hasOnly(['noiDung', 'capNhatBoi', 'capNhatLuc'])
+          && request.resource.data.noiDung is string
+          && request.resource.data.noiDung.size() <= 1000
+          && request.resource.data.capNhatBoi == request.auth.uid
+          && request.resource.data.capNhatLuc == request.time;
+        allow delete: if false;
+      }
+    }
+
+    function baoCaoHopLe(d) {
+      return d.keys().hasOnly(['tieuDe', 'loai', 'moTa', 'coAnh', 'nguoiGui', 'tenNguoiGui',
+            'emailNguoiGui', 'trangThai', 'phanHoi', 'taoLuc'])
+        && d.tieuDe is string && d.tieuDe.size() >= 3 && d.tieuDe.size() <= 100
+        && d.loai in ['bug', 'ui-ux', 'performance', 'feature-request', 'other']
+        && d.moTa is string && d.moTa.size() >= 10 && d.moTa.size() <= 2000
+        && d.coAnh is bool
+        && d.nguoiGui == request.auth.uid
+        && d.tenNguoiGui is string && d.tenNguoiGui.size() >= 1 && d.tenNguoiGui.size() <= 50
+        && d.emailNguoiGui == request.auth.token.get('email', '')
+        && d.trangThai == 'pending'
+        && d.phanHoi == ''
+        && d.taoLuc == request.time;
+    }
+
+    function xuLyBaoCaoHopLe() {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys().hasOnly(['trangThai', 'phanHoi', 'capNhatLuc'])
+        && d.trangThai in ['pending', 'in-progress', 'resolved']
+        && d.phanHoi is string && d.phanHoi.size() <= 1000
+        && d.capNhatLuc == request.time;
     }
 
     // teamRequests/{teamId}_{requestUid}: yêu cầu gia nhập đội.

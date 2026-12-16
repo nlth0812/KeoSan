@@ -1,0 +1,25 @@
+NHẬT KÝ CẬP NHẬT - KÈO SÂN
+===================================
+
+Bản mới nhất nằm trên cùng.
+
+"Trạng thái" cho biết thay đổi đã lên web thật chưa:
+  - ĐÃ LÊN MẠNG     : người khác đã thấy.
+  - CHỈ TRÊN MÁY BẠN: chưa ai thấy ngoài bạn.
+
+
+--------------------------------------
+16/12/2026 - Admin xóa bình luận, trang Hỗ trợ, thông báo Testing
+--------------------------------------
+Trạng thái: CHỈ TRÊN MÁY BẠN
+
+Đã làm:
+  - Quản trị: xem và xóa bình luận trong đánh giá sau trận. Chỉ xóa phần chữ,
+    số sao và nhãn vẫn giữ nên điểm của đội không đổi.
+  - Trang Hỗ trợ: gửi báo cáo lỗi kèm ảnh, xem trạng thái và phản hồi.
+  - Quản trị: xem báo cáo, đổi trạng thái, ghi chú nội bộ, phản hồi người gửi.
+  - Thông báo Testing ở đầu trang, đóng được. Admin sửa hoặc tắt được.
+  - Đã thử trên database giả lập trong máy, không đụng dữ liệu thật.
+
+Bạn cần làm gì: đẩy lên nhánh main để web và rules cùng được cập nhật,
+sau đó đăng nhập tài khoản Admin thật để thử lại.

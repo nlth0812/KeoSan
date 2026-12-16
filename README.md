@@ -31,6 +31,21 @@ python -m http.server 8000 --directory public
 
 rồi mở http://localhost:8000
 
+## Quản trị, Hỗ trợ và thông báo Testing
+
+- Tài khoản là Admin khi Firestore có document `admins/{uid}` (tạo tay trong Firebase Console).
+- Trang **Quản trị** (`#admin`): xử lý báo cáo, xoá bình luận trong đánh giá, sửa hoặc tắt thông báo đầu trang.
+- Trang **Hỗ trợ** (`#ho-tro`): người đã đăng nhập gửi báo cáo và xem phản hồi.
+
+| Nơi lưu trên Firestore | Nội dung | Ai đọc | Ai ghi |
+|---|---|---|---|
+| `baoCao/{id}` | Báo cáo, trạng thái, phản hồi | Người gửi, Admin | Người gửi tạo; Admin đổi trạng thái và phản hồi |
+| `baoCao/{id}/anh/chupManHinh` | Ảnh đã nén, tối đa 700.000 ký tự | Người gửi, Admin | Người gửi, cùng lúc tạo báo cáo |
+| `baoCao/{id}/noiBo/ghiChu` | Ghi chú nội bộ | Admin | Admin |
+| `settings/thongBao` | Nội dung và trạng thái bật/tắt thông báo | Mọi người | Admin |
+
+Xoá bình luận chỉ làm trống `nhanXet` trong `danhGia/{id}`, số sao và nhãn được giữ.
+
 ## Bí mật
 
 Khoá service account của Firebase chỉ nằm trong **GitHub → Settings → Secrets and variables → Actions → `FIREBASE_SERVICE_ACCOUNT`**.

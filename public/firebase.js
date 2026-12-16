@@ -12,7 +12,7 @@ import {
 import {
   getFirestore, doc, getDoc, setDoc, serverTimestamp,
   collection, addDoc, query, where, getCountFromServer, Timestamp,
-  getDocs, orderBy, limit, updateDoc, runTransaction, deleteDoc,
+  getDocs, orderBy, limit, updateDoc, runTransaction, deleteDoc, writeBatch,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
@@ -438,6 +438,72 @@ export async function layDanhGiaNhanDuoc(uid) {
 export async function layDanhGia(keoId, uid) {
   const snap = await getDoc(doc(db, "danhGia", `${keoId}_${uid}`));
   return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+export async function layDanhGiaMoiNhat(soLuong) {
+  const q = query(collection(db, "danhGia"), orderBy("taoLuc", "desc"), limit(soLuong));
+  return (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+export function xoaBinhLuan(danhGiaId) {
+  return updateDoc(doc(db, "danhGia", danhGiaId), { nhanXet: "" });
+}
+
+export function guiBaoCao(bc, tenNguoiGui, anh) {
+  const ref = doc(collection(db, "baoCao"));
+  const lo = writeBatch(db);
+  lo.set(ref, {
+    tieuDe: bc.tieuDe,
+    loai: bc.loai,
+    moTa: bc.moTa,
+    coAnh: !!anh,
+    nguoiGui: auth.currentUser.uid,
+    tenNguoiGui,
+    emailNguoiGui: auth.currentUser.email || "",
+    trangThai: "pending",
+    phanHoi: "",
+    taoLuc: serverTimestamp(),
+  });
+  if (anh) lo.set(doc(ref, "anh", "chupManHinh"), { duLieu: anh });
+  return lo.commit();
+}
+
+export async function layBaoCaoCuaToi(uid) {
+  const q = query(collection(db, "baoCao"), where("nguoiGui", "==", uid));
+  return (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+export async function layBaoCaoMoiNhat(soLuong) {
+  const q = query(collection(db, "baoCao"), orderBy("taoLuc", "desc"), limit(soLuong));
+  return (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+export async function layAnhBaoCao(id) {
+  const snap = await getDoc(doc(db, "baoCao", id, "anh", "chupManHinh"));
+  return snap.exists() ? snap.data().duLieu : "";
+}
+
+export async function layGhiChuNoiBo(id) {
+  const snap = await getDoc(doc(db, "baoCao", id, "noiBo", "ghiChu"));
+  return snap.exists() ? snap.data().noiDung : "";
+}
+
+export function xuLyBaoCao(id, { trangThai, phanHoi, ghiChu }) {
+  const lo = writeBatch(db);
+  lo.update(doc(db, "baoCao", id), { trangThai, phanHoi, capNhatLuc: serverTimestamp() });
+  lo.set(doc(db, "baoCao", id, "noiBo", "ghiChu"), {
+    noiDung: ghiChu, capNhatBoi: auth.currentUser.uid, capNhatLuc: serverTimestamp(),
+  });
+  return lo.commit();
+}
+
+export async function layThongBaoTesting() {
+  const snap = await getDoc(doc(db, "settings", "thongBao"));
+  return snap.exists() ? snap.data() : null;
+}
+
+export function luuThongBaoTesting(noiDung, hien) {
+  return setDoc(doc(db, "settings", "thongBao"), { noiDung, hien });
 }
 
 // ---------- Danh bạ sân bóng (collection "sanBong") ----------

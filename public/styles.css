@@ -390,3 +390,19 @@ fieldset.field legend { font-weight: 600; font-size: .88rem; padding: 0; margin-
 .dd-count { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .chip-vote { background: var(--cone-bg); color: var(--cone-dark); }
 .dd-voters { margin-top: 4px; }
+
+.testing-bar { display: flex; align-items: flex-start; gap: 10px; padding: 8px 16px; background: var(--amber-bg); color: #5c2e00; border-bottom: 1px solid #f0d9a4; font-size: .85rem; line-height: 1.45; }
+.testing-bar p { flex: 1; max-width: 1072px; margin: 0 auto; padding: 6px 0; overflow-wrap: anywhere; }
+.testing-bar a { color: inherit; font-weight: 700; white-space: nowrap; }
+.testing-bar button { flex: none; width: 40px; height: 40px; border: 0; border-radius: var(--r-sm); background: transparent; color: inherit; font: 700 1rem/1 var(--body); cursor: pointer; }
+.testing-bar button:hover { background: rgba(92, 46, 0, .1); }
+.topbar-ho-tro { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1.5px solid rgba(251, 252, 250, .45); border-radius: 999px; color: var(--chalk); font-weight: 600; font-size: .88rem; text-decoration: none; }
+.topbar-ho-tro.active { border-color: var(--cone); }
+@media (min-width: 768px) { .topbar-ho-tro { display: none; } }
+
+.bc-the { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; margin-bottom: 10px; }
+.bc-the p { margin: 8px 0; }
+.bc-the summary { cursor: pointer; display: grid; gap: 4px; }
+.bc-chu { overflow-wrap: anywhere; white-space: pre-line; }
+.bc-anh { display: block; max-width: 100%; max-height: 480px; border: 1px solid var(--line); border-radius: var(--r-sm); margin: 8px 0; }
+.field.invalid textarea { border-color: var(--red); }
