@@ -9,9 +9,26 @@ Bản mới nhất nằm trên cùng.
 
 
 --------------------------------------
-16/12/2026 - Admin xóa được hồ sơ đội bóng khác
+16/12/2026 - Giảm lượt đọc dữ liệu Firebase ở hai trang
 --------------------------------------
 Trạng thái: CHỈ TRÊN MÁY BẠN
+
+Nguyên nhân: hai trang đọc cả danh sách đội nhiều hơn mức cần, làm hạn mức
+miễn phí 50.000 lượt đọc mỗi ngày mau hết.
+
+Đã làm (đếm thật với 100 đội trên database giả lập):
+  - Tìm đội bóng: 206 lượt đọc còn 106.
+  - Đội bóng của tôi: 106 lượt đọc còn 15.
+  - Giao diện và cách dùng không đổi.
+
+Bạn cần làm gì: đẩy lên nhánh main. Nếu bạn từng thêm thành viên bằng tay trong
+Firebase Console, kiểm tra mục "Đội đã tham gia" của người đó.
+
+
+--------------------------------------
+16/12/2026 - Admin xóa được hồ sơ đội bóng khác
+--------------------------------------
+Trạng thái: ĐÃ LÊN MẠNG
 
 Nguyên nhân: rules trước đây chặn việc xóa hồ sơ đội với mọi người, kể cả Admin.
 
@@ -21,7 +38,7 @@ Nguyên nhân: rules trước đây chặn việc xóa hồ sơ đội với m�
   - Trận đã đá và đánh giá cũ được giữ. Tài khoản đăng nhập không bị xóa,
     nên người đó vẫn có thể tạo đội mới.
 
-Bạn cần làm gì: đẩy lên nhánh main, sau đó thử xóa một đội không dùng nữa.
+Bạn cần làm gì: đăng nhập Admin trên web, thử xóa một đội không dùng nữa.
 
 
 --------------------------------------

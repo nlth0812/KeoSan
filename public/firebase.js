@@ -674,17 +674,10 @@ export async function doiTenThanhVien(teamId, uid, tenMoi) {
 
 // Lấy danh sách đội mình là thành viên (không phải đội trưởng)
 export async function layDoiDaThamGia(uid) {
-  // Tìm trong teams: members chứa uid
-  const snap = await getDocs(collection(db, "teams"));
-  const keQua = [];
-  for (const d of snap.docs) {
-    const data = d.data();
-    const members = data.members || [];
-    if (d.id !== uid && members.some((m) => m.uid === uid)) {
-      keQua.push({ id: d.id, ...data });
-    }
-  }
-  return keQua;
+  const daDuocNhan = Object.values(await layYeuCauThanhVienDaGui(uid))
+    .filter((y) => y.trangThai === "chap-nhan" && y.targetUid !== uid);
+  const dsDoi = await Promise.all(daDuocNhan.map((y) => layDoi(y.targetUid)));
+  return dsDoi.filter((d) => d && (d.members || []).some((m) => m.uid === uid));
 }
 
 // Mọi đội bóng (cho trang Tìm đội bóng). Cần đăng nhập (rules: teams chỉ đọc khi đã đăng nhập).

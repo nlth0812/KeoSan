@@ -2389,7 +2389,6 @@ async function trangTimDoiBong() {
 
   let dsDoi = null;
   let yeuCauDaGui = {};
-  let doiDaThamGia = new Set();
 
   function theDoiBongHtml(d) {
     const laDoiCuaToi = d.id === nguoiDung.uid;
@@ -2496,15 +2495,13 @@ async function trangTimDoiBong() {
   });
 
   try {
-    const [ds, dangGui, daThamGia] = await Promise.all([
+    const [ds, dangGui] = await Promise.all([
       layDanhSachDoi(),
       layYeuCauThanhVienDaGui(nguoiDung.uid),
-      layDoiDaThamGia(nguoiDung.uid),
     ]);
     if (!vanOTrang(hash)) return;
     dsDoi = ds;
     yeuCauDaGui = dangGui || {};
-    doiDaThamGia = new Set(daThamGia.map((d) => d.id));
     veKetQua();
   } catch (err) {
     console.error(err);
