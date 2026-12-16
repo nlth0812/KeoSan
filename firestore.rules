@@ -524,6 +524,13 @@ service cloud.firestore {
               && chiBotMinh(
                   get(/databases/$(database)/documents/teams/$(resource.data.targetUid)).data.members,
                   getAfter(/databases/$(database)/documents/teams/$(resource.data.targetUid)).data.members)));
+      allow update: if request.auth != null
+        && request.auth.uid == resource.data.requestUid
+        && resource.data.trangThai in ['tu-choi', 'da-roi']
+        && request.resource.data.trangThai == 'cho'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['trangThai', 'loiNhan', 'taoLuc'])
+        && request.resource.data.loiNhan is string
+        && request.resource.data.taoLuc == request.time;
       // Rút yêu cầu: chỉ người gửi.
       allow delete: if request.auth != null && request.auth.uid == resource.data.requestUid;
     }

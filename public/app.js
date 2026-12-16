@@ -2469,6 +2469,7 @@ async function trangTimDoiBong() {
       nut.disabled = true;
       nut.textContent = "Đang gửi...";
       try {
+        if (yeuCauDaGui[nut.dataset.xinDoi]?.trangThai === "chap-nhan") await rutYeuCauThanhVien(nut.dataset.xinDoi, nguoiDung.uid);
         await guiYeuCauThanhVien(nut.dataset.xinDoi, nguoiDung.uid, loiNhan || "");
         yeuCauDaGui[nut.dataset.xinDoi] = { trangThai: "cho" };
         veKetQua();

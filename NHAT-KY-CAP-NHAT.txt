@@ -9,6 +9,22 @@ Bản mới nhất nằm trên cùng.
 
 
 --------------------------------------
+16/12/2026 - Sửa lỗi không xin vào lại đội được
+--------------------------------------
+Trạng thái: CHỈ TRÊN MÁY BẠN
+
+Nguyên nhân: rules chỉ cho gửi yêu cầu lần đầu. Yêu cầu cũ vẫn còn lưu,
+nên lần gửi sau bị coi là sửa yêu cầu và bị chặn.
+
+Đã làm:
+  - Người bị từ chối hoặc đã rời đội xin vào lại được.
+  - Đội bị Admin xóa rồi lập lại: thành viên cũ cũng xin vào lại được.
+  - Vẫn phải chờ đội trưởng duyệt, không ai tự duyệt cho mình được.
+
+Bạn cần làm gì: đẩy lên nhánh main để rules mới có hiệu lực.
+
+
+--------------------------------------
 16/12/2026 - Giảm lượt đọc dữ liệu Firebase ở hai trang
 --------------------------------------
 Trạng thái: CHỈ TRÊN MÁY BẠN
