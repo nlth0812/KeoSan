@@ -24,7 +24,7 @@ import {
   guiYeuCauThanhVien, rutYeuCauThanhVien, layYeuCauThanhVienCuaToi,
   layYeuCauDoi, chapNhanThanhVien, tuChoiThanhVien, xoaThanhVien, doiTenThanhVien, layDoiDaThamGia,
   layDanhSachDoi, layYeuCauThanhVienDaGui, xemYeuCauVaoDoi,
-  layDanhGiaMoiNhat, xoaBinhLuan,
+  layDanhGiaMoiNhat, xoaBinhLuan, xoaDoi,
   guiBaoCao, layBaoCaoCuaToi, layBaoCaoMoiNhat, layAnhBaoCao, layGhiChuNoiBo, xuLyBaoCao,
   layThongBaoTesting, luuThongBaoTesting,
 } from "./firebase.js";
@@ -2421,7 +2421,33 @@ async function trangTimDoiBong() {
           <span class="chip">${soThanhVien} thành viên</span></div>
         <div class="match-place">👤 Đội trưởng: ${escapeHtml(d.doiTruong || "")}${members.length ? `<br />Thành viên: ${members.map((m) => escapeHtml(m.tenHienThi)).join(", ")}` : ""}</div>
         <div class="btn-row" style="margin-top:8px">${nutHtml}</div>
+        ${laAdminToi && !laDoiCuaToi ? `
+          <div class="btn-row admin-row" data-vung-xoa>
+            <button class="link-btn danger" data-xoa-doi="${escapeHtml(d.id)}" data-ten="${escapeHtml(d.ten)}">Xoá đội</button>
+          </div>` : ""}
       </article>`;
+  }
+
+  function hoiXoaDoi(nut) {
+    const id = nut.dataset.xoaDoi;
+    const vung = nut.closest("[data-vung-xoa]");
+    vung.innerHTML = `
+      <span class="team-meta" style="flex-basis:100%">Xoá hồ sơ đội "${escapeHtml(nut.dataset.ten)}"? Danh sách thành viên và số điện thoại sẽ mất, mọi kèo sắp tới của đội bị huỷ. Không khôi phục được.</span>
+      <button class="btn btn-outline" data-khong>Không</button>
+      <button class="btn btn-danger" data-co>Xoá đội</button>`;
+    vung.querySelector("[data-khong]").addEventListener("click", veKetQua);
+    const co = vung.querySelector("[data-co]");
+    co.addEventListener("click", async () => {
+      co.disabled = true;
+      try {
+        await xoaDoi(id, homNay());
+        dsDoi = dsDoi.filter((d) => d.id !== id);
+        veKetQua();
+      } catch (err) {
+        console.error(err);
+        vung.innerHTML = loiHtml(err);
+      }
+    });
   }
 
   function veKetQua() {
@@ -2437,6 +2463,7 @@ async function trangTimDoiBong() {
       ? `<div class="empty">Không có đội nào khớp. Thử bỏ bớt bộ lọc.</div>`
       : `<div class="grid">${ds.map(theDoiBongHtml).join("")}</div>`;
 
+    vung.querySelectorAll("[data-xoa-doi]").forEach((nut) => nut.addEventListener("click", () => hoiXoaDoi(nut)));
     // Xin vào đội
     vung.querySelectorAll("[data-xin-doi]").forEach((nut) => nut.addEventListener("click", async () => {
       const loiNhan = prompt(`Lời nhắn khi xin vào đội "${nut.dataset.ten}" (không bắt buộc):`, "Tôi muốn tham gia đội này.");

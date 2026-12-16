@@ -9,9 +9,25 @@ Bản mới nhất nằm trên cùng.
 
 
 --------------------------------------
-16/12/2026 - Admin xóa bình luận, trang Hỗ trợ, thông báo Testing
+16/12/2026 - Admin xóa được hồ sơ đội bóng khác
 --------------------------------------
 Trạng thái: CHỈ TRÊN MÁY BẠN
+
+Nguyên nhân: rules trước đây chặn việc xóa hồ sơ đội với mọi người, kể cả Admin.
+
+Đã làm:
+  - Trang Tìm đội bóng: Admin thấy nút "Xoá đội" ở từng đội, có hỏi lại.
+  - Xóa đội sẽ xóa hồ sơ và số điện thoại, đồng thời hủy các kèo sắp tới.
+  - Trận đã đá và đánh giá cũ được giữ. Tài khoản đăng nhập không bị xóa,
+    nên người đó vẫn có thể tạo đội mới.
+
+Bạn cần làm gì: đẩy lên nhánh main, sau đó thử xóa một đội không dùng nữa.
+
+
+--------------------------------------
+16/12/2026 - Admin xóa bình luận, trang Hỗ trợ, thông báo Testing
+--------------------------------------
+Trạng thái: ĐÃ LÊN MẠNG
 
 Đã làm:
   - Quản trị: xem và xóa bình luận trong đánh giá sau trận. Chỉ xóa phần chữ,
@@ -21,5 +37,4 @@ Trạng thái: CHỈ TRÊN MÁY BẠN
   - Thông báo Testing ở đầu trang, đóng được. Admin sửa hoặc tắt được.
   - Đã thử trên database giả lập trong máy, không đụng dữ liệu thật.
 
-Bạn cần làm gì: đẩy lên nhánh main để web và rules cùng được cập nhật,
-sau đó đăng nhập tài khoản Admin thật để thử lại.
+Bạn cần làm gì: đăng nhập tài khoản Admin thật trên web để thử lại.

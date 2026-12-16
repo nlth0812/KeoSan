@@ -79,6 +79,17 @@ export async function luuDoi(uid, thongTin, soDienThoai, laMoi) {
   await setDoc(doc(db, "teams", uid, "private", "lienHe"), { soDienThoai });
 }
 
+export async function xoaDoi(uid, tuNgay) {
+  const keoSapToi = (await layKeoCuaDoi(uid)).filter((k) =>
+    k.ngay >= tuNgay && ["dang-tim", "cho-xac-nhan", "da-chot"].includes(k.trangThai));
+  const lo = writeBatch(db);
+  keoSapToi.forEach((k) =>
+    lo.update(doc(db, "matches", k.id), { trangThai: "da-huy", capNhatLuc: serverTimestamp() }));
+  lo.delete(doc(db, "teams", uid, "private", "lienHe"));
+  lo.delete(doc(db, "teams", uid));
+  return lo.commit();
+}
+
 // ---------- Lượt truy cập ----------
 // Mỗi lần có người mở web (tối đa 1 lần / phiên trình duyệt / ngày)
 // ta ghi 1 document nhỏ vào collection "visits". Không lưu email hay thông tin cá nhân.

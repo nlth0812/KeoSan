@@ -35,6 +35,7 @@ rồi mở http://localhost:8000
 
 - Tài khoản là Admin khi Firestore có document `admins/{uid}` (tạo tay trong Firebase Console).
 - Trang **Quản trị** (`#admin`): xử lý báo cáo, xoá bình luận trong đánh giá, sửa hoặc tắt thông báo đầu trang.
+- Trang **Tìm đội bóng**: Admin xoá được hồ sơ đội khác. Xoá `teams/{uid}` và số điện thoại, huỷ kèo sắp tới; trận đã đá, đánh giá và tài khoản đăng nhập được giữ.
 - Trang **Hỗ trợ** (`#ho-tro`): người đã đăng nhập gửi báo cáo và xem phản hồi.
 
 | Nơi lưu trên Firestore | Nội dung | Ai đọc | Ai ghi |

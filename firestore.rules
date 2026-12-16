@@ -172,7 +172,8 @@ service cloud.firestore {
       //  (e) Một trong hai đội HOÀN THÀNH trận: kèo → 'da-da' và bật cờ của đội
       //      mình, bắt buộc kèm 1 đánh giá trong cùng lần ghi.
       allow update: if chuKeoHuy() || capNhatDemYeuCau(id)
-        || chuKeoTuChoi() || chuKeoChapNhan(id) || hoanThanhHopLe(id);
+        || chuKeoTuChoi() || chuKeoChapNhan(id) || hoanThanhHopLe(id)
+        || adminHuyKeo();
 
       allow delete: if false;
     }
@@ -180,6 +181,14 @@ service cloud.firestore {
     function chuKeoHuy() {
       return request.auth != null
         && resource.data.doiDang == request.auth.uid
+        && resource.data.trangThai in ['dang-tim', 'cho-xac-nhan', 'da-chot']
+        && request.resource.data.trangThai == 'da-huy'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['trangThai', 'capNhatLuc'])
+        && request.resource.data.capNhatLuc == request.time;
+    }
+
+    function adminHuyKeo() {
+      return laAdmin()
         && resource.data.trangThai in ['dang-tim', 'cho-xac-nhan', 'da-chot']
         && request.resource.data.trangThai == 'da-huy'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['trangThai', 'capNhatLuc'])
@@ -533,7 +542,7 @@ service cloud.firestore {
             || tuDoiTen(resource.data.get('members', []), request.resource.data.get('members', []))
             // Thành viên tự rời đội (kèm đánh dấu yêu cầu là 'da-roi')
             || tuRoiDoi(uid, resource.data.get('members', []), request.resource.data.get('members', [])));
-      allow delete: if false;
+      allow delete: if laAdmin();
 
       // teams/{uid}/private/lienHe: số điện thoại — chỉ chủ đội ghi.
       match /private/{docId} {
@@ -547,6 +556,7 @@ service cloud.firestore {
           && request.resource.data.soDienThoai is string
           && request.resource.data.soDienThoai.size() >= 9
           && request.resource.data.soDienThoai.size() <= 15;
+        allow delete: if laAdmin();
       }
     }
   }
